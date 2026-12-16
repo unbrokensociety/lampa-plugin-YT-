@@ -5,7 +5,7 @@
   window.__skipIntroV4Loaded = true;
   window.__skipIntroV3Loaded = true;
   window.__skipIntroLoaded = true;
-  window.__skipIntroVersion = '4.1';
+  window.__skipIntroVersion = '4.2';
 
   try {
 
@@ -210,7 +210,7 @@
 
     var S = {
       keyMap: {
-        enter: [13, 29443, 65385],
+        enter: [13, 23, 66, 29443, 65385],
         space: [32],
         back: [8, 27, 10009, 461, 4],
         red: [403],
@@ -2030,8 +2030,9 @@
     var UI = {
       el: null, undoEl: null, markersEl: null,
       visible: false, undoVisible: false,
-      _cdIv: null, _briefTo: null, _undoTo: null, _lastPress: 0,
-      label: null, hint: null, prog: null, undoText: null,
+      _cdIv: null, _briefIv: null, _undoIv: null, _lastPress: 0,
+      _suppressUntil: 0, _suppressCode: 0, _lastTimelineSig: '',
+      label: null, hint: null, fill: null, prog: null, undoText: null, undoProg: null,
       SKIPN: { enter: 'OK', space: 'Пробел', red: 'Красная', green: 'Зелёная', yellow: 'Жёлтая', blue: 'Синяя' },
       CANCELN: { back: 'Назад', red: 'Красную', green: 'Зелёную', yellow: 'Жёлтую', blue: 'Синюю' },
 
@@ -2040,19 +2041,26 @@
         var st = document.createElement('style');
         st.id = 'skip-intro-v4-css';
         st.textContent = [
-          '.skip-intro-btn{position:absolute;right:40px;bottom:150px;display:flex;align-items:center;padding:13px 24px 13px 18px;background:rgba(12,14,20,.68);-webkit-backdrop-filter:blur(14px) saturate(160%);backdrop-filter:blur(14px) saturate(160%);border:1px solid rgba(255,255,255,.28);border-radius:12px;color:#fff;font-size:1.02em;font-family:inherit;font-weight:600;letter-spacing:.3px;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:99999;opacity:0;visibility:hidden;pointer-events:none;transform:translateY(14px);outline:none;overflow:hidden;box-shadow:0 8px 32px rgba(0,0,0,.5);transition:opacity .28s ease,visibility .28s ease,transform .3s cubic-bezier(.22,.8,.32,1),background .2s ease,border-color .2s ease}',
-          '.skip-intro-btn.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0)}',
-          '.skip-intro-btn:hover,.skip-intro-btn:focus{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.78);transform:translateY(0) scale(1.04)}',
-          '.skip-intro-btn .si-icon{width:22px;height:22px;flex:0 0 22px;margin-right:11px}',
-          '.skip-intro-btn .si-hint{font-size:.7em;font-weight:400;opacity:.65;margin-left:12px;padding-left:12px;border-left:1px solid rgba(255,255,255,.25)}',
-          '.skip-intro-btn .si-prog{position:absolute;left:0;bottom:0;height:3px;width:0;background:linear-gradient(90deg,#7aa2ff,#ffffff);z-index:3;transition:width .1s linear;pointer-events:none}',
-          '.skip-intro-btn:not(.countdown) .si-prog{display:none}',
-          '.skip-intro-undo{position:absolute;right:40px;bottom:150px;display:flex;align-items:center;padding:10px 18px;background:rgba(20,24,34,.75);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.24);border-radius:10px;color:#fff;font-size:.92em;font-family:inherit;font-weight:500;cursor:pointer;z-index:99998;opacity:0;visibility:hidden;pointer-events:none;transform:translateY(10px);transition:opacity .25s ease,visibility .25s ease,transform .25s ease}',
-          '.skip-intro-undo.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0)}',
-          '.skip-intro-undo:hover{background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.7)}',
-          '.skip-intro-markers{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:2;border-radius:inherit;overflow:hidden}',
-          '.skip-intro-marker{position:absolute;top:0;bottom:0;background:rgba(110,168,254,.68);border-radius:2px}',
-          '.skip-intro-marker.ad{background:rgba(255,193,7,.82)}'
+          '.skip-intro-btn{position:absolute;right:44px;bottom:148px;display:flex;align-items:center;padding:13px 20px 15px 16px;background:rgba(14,17,26,.78);-webkit-backdrop-filter:blur(18px) saturate(180%);backdrop-filter:blur(18px) saturate(180%);border:1px solid rgba(255,255,255,.26);border-radius:14px;color:#fff;font-size:1.02em;font-family:inherit;font-weight:600;letter-spacing:.25px;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:99999;opacity:0;visibility:hidden;pointer-events:none;transform:translate3d(20px,8px,0) scale(.94);outline:none;overflow:hidden;box-shadow:0 12px 36px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.16);transition:opacity .32s cubic-bezier(.16,1,.3,1),visibility .32s cubic-bezier(.16,1,.3,1),transform .38s cubic-bezier(.16,1,.3,1),background .2s ease,border-color .2s ease,box-shadow .2s ease}',
+          '.skip-intro-btn.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translate3d(0,0,0) scale(1)}',
+          '.skip-intro-btn:hover,.skip-intro-btn:focus,.skip-intro-btn.ready{border-color:rgba(140,184,255,.78);box-shadow:0 12px 38px rgba(0,0,0,.6),0 0 0 1px rgba(122,162,255,.35),inset 0 1px 0 rgba(255,255,255,.22)}',
+          '.skip-intro-btn:hover{background:rgba(28,36,54,.86);transform:translate3d(0,0,0) scale(1.03)}',
+          '.skip-intro-btn .si-fill{position:absolute;left:0;top:0;bottom:0;width:100%;background:linear-gradient(90deg,rgba(110,168,254,.22),rgba(110,168,254,.08));z-index:1;pointer-events:none;transition:width .12s linear}',
+          '.skip-intro-btn .si-icon{position:relative;z-index:2;width:21px;height:21px;flex:0 0 21px;margin-right:11px;color:#9cc2ff}',
+          '.skip-intro-btn .si-label{position:relative;z-index:2}',
+          '.skip-intro-btn .si-hint{position:relative;z-index:2;font-size:.72em;font-weight:600;color:rgba(255,255,255,.92);background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.24);border-radius:6px;padding:3px 8px;margin-left:12px;letter-spacing:.3px}',
+          '.skip-intro-btn .si-prog{position:absolute;left:0;bottom:0;height:3px;width:100%;background:linear-gradient(90deg,#6ea8fe,#c2dbff,#ffffff);box-shadow:0 0 10px rgba(110,168,254,.85);z-index:3;transition:width .12s linear;pointer-events:none}',
+          '.skip-intro-btn.countdown .si-fill{background:linear-gradient(90deg,rgba(255,193,7,.24),rgba(110,168,254,.14))}',
+          '.skip-intro-btn.countdown .si-prog{background:linear-gradient(90deg,#ffca2c,#7aa2ff,#ffffff);box-shadow:0 0 10px rgba(255,202,44,.8)}',
+          '.skip-intro-undo{position:absolute;right:44px;bottom:148px;display:flex;align-items:center;padding:11px 18px 13px 16px;background:rgba(18,22,32,.8);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.24);border-radius:12px;color:#fff;font-size:.92em;font-family:inherit;font-weight:500;cursor:pointer;z-index:99998;opacity:0;visibility:hidden;pointer-events:none;overflow:hidden;transform:translate3d(14px,6px,0) scale(.96);box-shadow:0 10px 28px rgba(0,0,0,.48);transition:opacity .26s ease,visibility .26s ease,transform .3s cubic-bezier(.16,1,.3,1)}',
+          '.skip-intro-undo.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translate3d(0,0,0) scale(1)}',
+          '.skip-intro-undo:hover{background:rgba(30,36,52,.9);border-color:rgba(255,255,255,.65)}',
+          '.skip-intro-undo .si-undo-prog{position:absolute;left:0;bottom:0;height:3px;width:100%;background:linear-gradient(90deg,#94a3b8,#ffffff);transition:width .12s linear;pointer-events:none}',
+          '.skip-intro-markers{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:5;border-radius:inherit;overflow:hidden}',
+          '.skip-intro-marker{position:absolute;top:0;bottom:0;min-width:3px;border-radius:2px;box-sizing:border-box}',
+          '.skip-intro-marker.intro,.skip-intro-marker.recap,.skip-intro-marker.unknown{background:rgba(110,168,254,.9);box-shadow:0 0 6px rgba(110,168,254,.55)}',
+          '.skip-intro-marker.credits,.skip-intro-marker.preview{background:rgba(167,139,250,.88);box-shadow:0 0 6px rgba(167,139,250,.5)}',
+          '.skip-intro-marker.ad{background:rgba(255,193,7,.94);box-shadow:0 0 6px rgba(255,193,7,.6)}'
         ].join('\n');
         document.head.appendChild(st);
       },
@@ -2069,9 +2077,75 @@
 
       debounce: function () {
         var n = Date.now();
-        if (n - this._lastPress < 400) return false;
+        if (n - this._lastPress < 350) return false;
         this._lastPress = n;
         return true;
+      },
+
+      markSuppressed: function (code) {
+        this._suppressUntil = Date.now() + 650;
+        this._suppressCode = code || 0;
+      },
+
+      isSuppressed: function (code) {
+        if (Date.now() >= this._suppressUntil) return false;
+        if (!this._suppressCode || !code) return true;
+        return this._suppressCode === code ||
+          (has(S.keyMap.enter, this._suppressCode) && has(S.keyMap.enter, code));
+      },
+
+      isPanelVisible: function () {
+        try {
+          var p = document.querySelector('.player-panel');
+          if (!p) return false;
+          if (p.classList && (p.classList.contains('panel--visible') || p.classList.contains('active'))) return true;
+          if (window.getComputedStyle) {
+            var cs = getComputedStyle(p);
+            return cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity) > 0.1;
+          }
+        } catch (e) {}
+        return false;
+      },
+
+      keepPanelHidden: function (wasVisible) {
+        if (wasVisible) return;
+        function hideNow() {
+          try {
+            if (window.Lampa && Lampa.PlayerPanel && typeof Lampa.PlayerPanel.hide === 'function') {
+              Lampa.PlayerPanel.hide();
+            }
+          } catch (e) {}
+        }
+        hideNow();
+        setTimeout(hideNow, 50);
+        setTimeout(hideNow, 180);
+      },
+
+      setProgress: function (ratio) {
+        var pct = Math.max(0, Math.min(100, ratio * 100)).toFixed(2) + '%';
+        if (this.prog) this.prog.style.width = pct;
+        if (this.fill) this.fill.style.width = pct;
+      },
+
+      isSkipKey: function (code, ev) {
+        var sk = S.skipKeys();
+        if (has(sk, code)) return true;
+        if (ev && S.f('skip_intro_key_skip', 'enter') === 'enter') {
+          var k = ev.key || '';
+          var c = ev.code || '';
+          if (k === 'Enter' || k === 'Accept' || k === 'Select' || c === 'Enter' || c === 'NumpadEnter') return true;
+        }
+        return false;
+      },
+
+      isCancelKey: function (code, ev) {
+        var ck = S.cancelKeys();
+        if (has(ck, code)) return true;
+        if (ev && S.f('skip_intro_key_cancel', 'back') === 'back') {
+          var k = ev.key || '';
+          if (k === 'Escape' || k === 'Backspace' || k === 'GoBack' || k === 'BrowserBack') return true;
+        }
+        return false;
       },
 
       create: function () {
@@ -2079,10 +2153,39 @@
         var self = this;
         this.css();
 
+        function stopEv(ev) {
+          if (!ev) return;
+          try { ev.preventDefault(); } catch (x) {}
+          try { ev.stopPropagation(); } catch (x) {}
+          try { if (ev.stopImmediatePropagation) ev.stopImmediatePropagation(); } catch (x) {}
+        }
+
+        function shieldPointer(node, actionFn) {
+          var blockEvs = ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend'];
+          for (var i = 0; i < blockEvs.length; i++) {
+            node.addEventListener(blockEvs[i], function (e) {
+              try { e.stopPropagation(); } catch (x) {}
+              try { if (e.stopImmediatePropagation) e.stopImmediatePropagation(); } catch (x) {}
+            }, true);
+          }
+          node.addEventListener('click', function (e) {
+            stopEv(e);
+            actionFn();
+          }, true);
+        }
+
         var b = document.createElement('div');
         b.className = 'skip-intro-btn';
         b.setAttribute('tabindex', '1');
-        b.innerHTML = '<svg class="si-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l7 7-7 7"></path><path d="M13 5l7 7-7 7"></path></svg>';
+
+        this.fill = document.createElement('div');
+        this.fill.className = 'si-fill';
+        b.appendChild(this.fill);
+
+        var iconWrap = document.createElement('span');
+        iconWrap.className = 'si-icon';
+        iconWrap.innerHTML = '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l7 7-7 7"></path><path d="M13 5l7 7-7 7"></path></svg>';
+        b.appendChild(iconWrap);
 
         this.label = document.createElement('span');
         this.label.className = 'si-label';
@@ -2104,79 +2207,85 @@
           if (!self.visible || !self.debounce()) return;
           if (typeof b._onCancel === 'function') b._onCancel();
         };
-        b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); b._skip(); });
+        shieldPointer(b, function () { b._skip(); });
 
         var u = document.createElement('div');
         u.className = 'skip-intro-undo';
         this.undoText = document.createElement('span');
         u.appendChild(this.undoText);
+        this.undoProg = document.createElement('div');
+        this.undoProg.className = 'si-undo-prog';
+        u.appendChild(this.undoProg);
         u._undo = function () {
           if (!self.undoVisible || !self.debounce()) return;
           if (typeof u._onUndo === 'function') u._onUndo();
         };
-        u.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); u._undo(); });
+        shieldPointer(u, function () { u._undo(); });
 
-        function stopEv(ev) {
-          if (!ev) return;
-          try { ev.preventDefault(); } catch (x) {}
-          try { ev.stopPropagation(); } catch (x) {}
-          try { if (ev.stopImmediatePropagation) ev.stopImmediatePropagation(); } catch (x) {}
-        }
-
-        function onKey(code, ev, isUp) {
-          var sk = S.skipKeys();
-          var ck = S.cancelKeys();
-          var isOk = has(S.keyMap.enter, code);
-
-          if (self.visible) {
-            if (!isUp && has(sk, code) && !isOk) {
-              stopEv(ev);
-              b._skip();
-              return true;
-            }
-            if (isUp && isOk && has(sk, code)) {
-              stopEv(ev);
-              b._skip();
-              return true;
-            }
-            if (!isUp && b._withCancel && has(ck, code)) {
-              stopEv(ev);
-              b._cancel();
-              return true;
-            }
-          } else if (self.undoVisible && !isUp && has(ck, code)) {
+        function handleKey(code, ev, isUp) {
+          if (self.isSuppressed(code)) {
             stopEv(ev);
-            u._undo();
+            return true;
+          }
+          if (self.visible) {
+            if (self.isSkipKey(code, ev)) {
+              stopEv(ev);
+              if (!isUp) {
+                self.markSuppressed(code);
+                b._skip();
+              }
+              return true;
+            }
+            if (b._withCancel && self.isCancelKey(code, ev)) {
+              stopEv(ev);
+              if (!isUp) {
+                self.markSuppressed(code);
+                b._cancel();
+              }
+              return true;
+            }
+          } else if (self.undoVisible && self.isCancelKey(code, ev)) {
+            stopEv(ev);
+            if (!isUp) {
+              self.markSuppressed(code);
+              u._undo();
+            }
             return true;
           }
           return false;
         }
 
+        function onDomKey(isUp) {
+          return function (e) {
+            var tag = e.target && e.target.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+            handleKey(e.keyCode || e.which || 0, e, isUp);
+          };
+        }
+
+        window.addEventListener('keydown', onDomKey(false), true);
+        window.addEventListener('keypress', onDomKey(true), true);
+        window.addEventListener('keyup', onDomKey(true), true);
+
         try {
           if (Lampa.Keypad && Lampa.Keypad.listener) {
-            Lampa.Keypad.listener.follow('keydown', function (e) { onKey(e.code, e.event, false); });
-            Lampa.Keypad.listener.follow('keyup', function (e) { onKey(e.code, e.event, true); });
+            Lampa.Keypad.listener.follow('keydown', function (e) {
+              if (!e) return;
+              handleKey(e.code || (e.event && e.event.keyCode) || 0, e.event, false);
+            });
+            Lampa.Keypad.listener.follow('keyup', function (e) {
+              if (!e) return;
+              handleKey(e.code || (e.event && e.event.keyCode) || 0, e.event, true);
+            });
           }
         } catch (e) {}
-
-        document.addEventListener('keydown', function (e) {
-          var tag = e.target && e.target.tagName;
-          if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-          if (self.visible) {
-            if (has(S.skipKeys(), e.keyCode)) { stopEv(e); b._skip(); }
-            else if (b._withCancel && has(S.cancelKeys(), e.keyCode)) { stopEv(e); b._cancel(); }
-          } else if (self.undoVisible && has(S.cancelKeys(), e.keyCode)) {
-            stopEv(e);
-            u._undo();
-          }
-        }, true);
 
         this.el = b;
         this.undoEl = u;
         this.attach();
       },
 
-      show: function (label, brief, onSkip) {
+      show: function (label, brief, onSkip, initProgress) {
         this.create();
         this.hideUndo();
         this.stopTimers();
@@ -2184,17 +2293,22 @@
         this.el._onCancel = null;
         this.el._withCancel = false;
         this.el.classList.remove('countdown');
+        this.el.classList.add('ready');
         this.label.textContent = label || LABELS.intro;
         var k = S.f('skip_intro_key_skip', 'enter');
-        this.hint.textContent = 'нажмите ' + (this.SKIPN[k] || 'OK');
-        this.prog.style.width = '0%';
+        this.hint.textContent = this.SKIPN[k] || 'OK';
+        this.setProgress(brief ? 1 : (initProgress != null ? initProgress : 1));
         this.attach();
         this.visible = true;
         this.el.classList.add('visible');
 
         if (brief) {
-          var self = this;
-          this._briefTo = setTimeout(function () { self.hide(); }, 7000);
+          var self = this, t0 = Date.now(), durMs = 7000;
+          this._briefIv = setInterval(function () {
+            var rem = Math.max(0, 1 - (Date.now() - t0) / durMs);
+            self.setProgress(rem);
+            if (rem <= 0) self.hide();
+          }, 50);
         }
       },
 
@@ -2206,18 +2320,19 @@
         this.el._onCancel = onCancel || null;
         this.el._withCancel = true;
         this.el.classList.add('countdown');
+        this.el.classList.add('ready');
         this.label.textContent = label || LABELS.intro;
         var k = S.f('skip_intro_key_cancel', 'back');
         this.hint.textContent = (this.CANCELN[k] || 'Назад') + ' — отмена';
-        this.prog.style.width = '0%';
+        this.setProgress(0);
         this.attach();
         this.visible = true;
         this.el.classList.add('visible');
 
-        var self = this, t0 = Date.now();
+        var self = this, t0 = Date.now(), durMs = 4000;
         this._cdIv = setInterval(function () {
-          var p = (Date.now() - t0) / 4000;
-          if (self.prog) self.prog.style.width = Math.min(100, p * 100) + '%';
+          var p = Math.min(1, (Date.now() - t0) / durMs);
+          self.setProgress(p);
           if (p >= 1) {
             self.stopTimers();
             if (self.el && typeof self.el._onSkip === 'function') self.el._onSkip();
@@ -2229,57 +2344,96 @@
         if (!S.undoEnabled()) return;
         this.create();
         this.hide();
-        if (this._undoTo) { clearTimeout(this._undoTo); this._undoTo = null; }
+        this.hideUndo();
         var k = S.f('skip_intro_key_cancel', 'back');
         this.undoText.textContent = 'Вернуться к ' + fmtTime(fromSec) + ' (' + (this.CANCELN[k] || 'Назад') + ')';
         this.undoEl._onUndo = onUndo || null;
+        if (this.undoProg) this.undoProg.style.width = '100%';
         this.attach();
         this.undoVisible = true;
         this.undoEl.classList.add('visible');
-        var self = this;
-        this._undoTo = setTimeout(function () { self.hideUndo(); }, 8000);
+        var self = this, t0 = Date.now(), durMs = 8000;
+        this._undoIv = setInterval(function () {
+          var rem = Math.max(0, 1 - (Date.now() - t0) / durMs);
+          if (self.undoProg) self.undoProg.style.width = (rem * 100).toFixed(2) + '%';
+          if (rem <= 0) self.hideUndo();
+        }, 50);
       },
 
       hideUndo: function () {
-        if (this._undoTo) { clearTimeout(this._undoTo); this._undoTo = null; }
+        if (this._undoIv) { clearInterval(this._undoIv); this._undoIv = null; }
         this.undoVisible = false;
         if (this.undoEl) this.undoEl.classList.remove('visible');
       },
 
       stopTimers: function () {
         if (this._cdIv) { clearInterval(this._cdIv); this._cdIv = null; }
-        if (this._briefTo) { clearTimeout(this._briefTo); this._briefTo = null; }
+        if (this._briefIv) { clearInterval(this._briefIv); this._briefIv = null; }
       },
 
       hide: function () {
         this.stopTimers();
         this.visible = false;
-        if (this.el) this.el.classList.remove('visible');
+        if (this.el) {
+          this.el.classList.remove('visible');
+          this.el.classList.remove('ready');
+        }
+      },
+
+      findTimelineBar: function () {
+        var sels = [
+          '.player-panel__timeline .time-line',
+          '.player-panel .time-line',
+          '.player .time-line',
+          '.player-panel__timeline'
+        ];
+        for (var i = 0; i < sels.length; i++) {
+          var el = document.querySelector(sels[i]);
+          if (el) return el;
+        }
+        return null;
       },
 
       renderTimeline: function (segs, dur) {
+        var bar = this.findTimelineBar();
+        if (!S.timeline() || !segs || !segs.length || !(dur > 0) || !bar) {
+          if (this.markersEl && this.markersEl.parentNode) {
+            this.markersEl.parentNode.removeChild(this.markersEl);
+            this.markersEl = null;
+          }
+          this._lastTimelineSig = '';
+          return;
+        }
+
+        var parts = [Math.round(dur * 10)];
+        for (var s0 = 0; s0 < segs.length; s0++) {
+          if (!S.typeOn(segs[s0].type)) continue;
+          parts.push(segs[s0].type + ':' + segs[s0].start.toFixed(2) + '-' + segs[s0].end.toFixed(2));
+        }
+        var sig = parts.join('|');
+        if (this.markersEl && this.markersEl.parentNode === bar && this._lastTimelineSig === sig) return;
+
         if (this.markersEl && this.markersEl.parentNode) {
           this.markersEl.parentNode.removeChild(this.markersEl);
           this.markersEl = null;
         }
-        if (!S.timeline() || !segs || !segs.length || !(dur > 0)) return;
+
         this.css();
-
-        var bar = document.querySelector('.player-panel__timeline .time-line') ||
-          document.querySelector('.player-panel__timeline');
-        if (!bar) return;
-
         var wrap = document.createElement('div');
         wrap.className = 'skip-intro-markers';
         for (var i = 0; i < segs.length; i++) {
           var s = segs[i];
           if (!S.typeOn(s.type)) continue;
-          var left = Math.max(0, Math.min(100, (s.start / dur) * 100));
-          var width = Math.max(0.4, Math.min(100 - left, ((s.end - s.start) / dur) * 100));
+          var st = Math.max(0, Math.min(dur, s.start));
+          var en = Math.max(st, Math.min(dur, s.end));
+          if (en <= st) continue;
+          var left = (st / dur) * 100;
+          var width = Math.min(100 - left, ((en - st) / dur) * 100);
           var m = document.createElement('div');
-          m.className = 'skip-intro-marker' + (s.category === 'ad' ? ' ad' : '');
-          m.style.left = left.toFixed(2) + '%';
-          m.style.width = width.toFixed(2) + '%';
+          var cls = s.category === 'ad' ? 'ad' : (s.type || 'intro');
+          m.className = 'skip-intro-marker ' + cls;
+          m.style.left = left.toFixed(4) + '%';
+          m.style.width = width.toFixed(4) + '%';
           wrap.appendChild(m);
         }
         try {
@@ -2289,6 +2443,7 @@
         } catch (e) {}
         bar.appendChild(wrap);
         this.markersEl = wrap;
+        this._lastTimelineSig = sig;
       }
     };
 
@@ -2416,7 +2571,7 @@
       video: null, src: '', meta: null, payload: null,
       rawDbSegs: [], payloadSegs: [], segs: [], skippedHistory: [],
       dismissed: {}, briefShown: {}, activeKey: null,
-      onTime: null, subsTried: false, fetchedWithDur: false,
+      onTime: null, onDur: null, activeMode: null, subsTried: false, fetchedWithDur: false,
 
       init: function () {
         var self = this;
@@ -2442,10 +2597,14 @@
       },
 
       reset: function () {
-        if (this.video && this.onTime) {
-          try { this.video.removeEventListener('timeupdate', this.onTime); } catch (e) {}
+        if (this.video) {
+          if (this.onTime) { try { this.video.removeEventListener('timeupdate', this.onTime); } catch (e) {} }
+          if (this.onDur) {
+            try { this.video.removeEventListener('durationchange', this.onDur); } catch (e) {}
+            try { this.video.removeEventListener('loadedmetadata', this.onDur); } catch (e) {}
+          }
         }
-        this.video = null; this.onTime = null; this.src = '';
+        this.video = null; this.onTime = null; this.onDur = null; this.activeMode = null; this.src = '';
         this.meta = null; this.payload = null;
         this.rawDbSegs = []; this.payloadSegs = []; this.segs = []; this.skippedHistory = [];
         this.dismissed = {}; this.briefShown = {}; this.activeKey = null;
@@ -2495,8 +2654,7 @@
                 this.fetchOnline(v, this.meta, dur);
               }
             }
-            if (this.segs.length && S.timeline() && dur > 0 &&
-              (!UI.markersEl || !document.body.contains(UI.markersEl))) {
+            if (this.segs.length && S.timeline() && dur > 0) {
               UI.renderTimeline(this.segs, dur);
             }
             this.check();
@@ -2505,8 +2663,12 @@
       },
 
       begin: function (v, src) {
-        if (this.video && this.onTime) {
-          try { this.video.removeEventListener('timeupdate', this.onTime); } catch (e) {}
+        if (this.video) {
+          if (this.onTime) { try { this.video.removeEventListener('timeupdate', this.onTime); } catch (e) {} }
+          if (this.onDur) {
+            try { this.video.removeEventListener('durationchange', this.onDur); } catch (e) {}
+            try { this.video.removeEventListener('loadedmetadata', this.onDur); } catch (e) {}
+          }
         }
         this.video = v; this.src = src || '';
         this.rawDbSegs = []; this.payloadSegs = []; this.segs = []; this.skippedHistory = [];
@@ -2529,7 +2691,10 @@
 
         var self = this;
         this.onTime = function () { self.check(); };
+        this.onDur = function () { self.rebuild(); };
         try { v.addEventListener('timeupdate', this.onTime); } catch (e) {}
+        try { v.addEventListener('durationchange', this.onDur); } catch (e) {}
+        try { v.addEventListener('loadedmetadata', this.onDur); } catch (e) {}
 
         if (S.test()) {
           this.rawDbSegs = [{ start: 3, end: 180, type: 'intro', category: 'skip', priority: 300, source: 'Test', agreed: true }];
@@ -2640,7 +2805,12 @@
         }
 
         var key = seg.type + ':' + rnd(seg.start) + ':' + rnd(seg.end);
-        if (key === this.activeKey) return;
+        var segSpan = Math.max(1, seg.end - seg.start);
+        var remRatio = Math.max(0, Math.min(1, (seg.end - t) / segSpan));
+        if (key === this.activeKey) {
+          if (this.activeMode === 'full' && UI.visible) UI.setProgress(remRatio);
+          return;
+        }
         if (mode === 'brief' && this.briefShown[key]) return;
 
         this.activeKey = key;
@@ -2651,13 +2821,15 @@
         }
 
         if (mode === 'auto' && !this.dismissed[key]) {
+          this.activeMode = 'auto';
           UI.showAuto(label,
             function () { self.performSkip(seg); },
-            function () { self.dismissed[key] = true; self.activeKey = null; UI.hide(); }
+            function () { self.dismissed[key] = true; self.activeKey = null; self.activeMode = null; UI.hide(); }
           );
         } else {
+          this.activeMode = mode === 'brief' ? 'brief' : 'full';
           if (mode === 'brief') this.briefShown[key] = true;
-          UI.show(label, mode === 'brief', function () { self.performSkip(seg); });
+          UI.show(label, mode === 'brief', function () { self.performSkip(seg); }, remRatio);
         }
       },
 
@@ -2681,10 +2853,12 @@
       performSkip: function (seg) {
         if (!this.video) return;
         var self = this;
+        var wasPanelVisible = UI.isPanelVisible();
         var fromTime = this.video.currentTime;
         seg.skipped = true;
         this.skippedHistory.push({ type: seg.type, start: seg.start, end: seg.end });
         this.activeKey = null;
+        this.activeMode = null;
         UI.hide();
 
         if (seg.reachesEnd && seg.isEnding && S.nextOnCredits() && this.hasNextEpisode()) {
@@ -2705,12 +2879,15 @@
         var d = (this.video.duration > 0 && isFinite(this.video.duration)) ? this.video.duration : 0;
         var target = d ? Math.min(seg.end, Math.max(0, d - 0.5)) : seg.end;
         try { this.video.currentTime = target; } catch (e) {}
+        UI.keepPanelHidden(wasPanelVisible);
         log('пропущено:', seg.type, rnd(fromTime) + 's -> ' + rnd(target) + 's [' + seg.source + ']');
 
         UI.showUndo(fromTime, function () {
           if (!self.video) return;
+          var panelVis = UI.isPanelVisible();
           try { self.video.currentTime = fromTime; } catch (e) {}
           UI.hideUndo();
+          UI.keepPanelHidden(panelVis);
           log('откат к', rnd(fromTime) + 's');
         });
       },
