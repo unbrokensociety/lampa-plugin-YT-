@@ -1,16 +1,11 @@
-/*!
- * Skip Intro/Outro для Lampa — v3.2
- * v3.2 — исправлен «script error»: весь код в защитной обёртке,
- * новый флаг загрузки (конфликт со старым плагином невозможен),
- * только ASCII-символы + кириллица, уведомление при старте.
- */
 (function () {
   'use strict';
 
-  if (window.__skipIntroV3Loaded) return;
+  if (window.__skipIntroV4Loaded) return;
+  window.__skipIntroV4Loaded = true;
   window.__skipIntroV3Loaded = true;
   window.__skipIntroLoaded = true;
-  window.__skipIntroVersion = '3.2';
+  window.__skipIntroVersion = '4.1';
 
   try {
 
@@ -21,36 +16,207 @@
         console.log.apply(console, a);
       } catch (e) {}
     }
-    function has(a, v) { for (var i = 0; i < a.length; i++) if (a[i] === v) return true; return false; }
-    function num(v) { if (v == null) return null; var n = parseInt(v, 10); return isNaN(n) ? null : n; }
-    function rnd(v) { return Math.max(0, Math.round(v)); }
-    function toast(msg) {
-      try { Lampa.Toast.show({ title: '' + msg, time: 5000 }); } catch (e) {}
+
+    function has(arr, val) {
+      if (!arr) return false;
+      for (var i = 0; i < arr.length; i++) if (arr[i] === val) return true;
+      return false;
     }
+
+    function toInt(v) {
+      if (v === undefined || v === null || v === '') return null;
+      var n = parseInt(v, 10);
+      return isNaN(n) ? null : n;
+    }
+
+    function toNum(v) {
+      if (v === undefined || v === null || v === '') return NaN;
+      var n = Number(v);
+      return isNaN(n) ? NaN : n;
+    }
+
+    function rnd(v) {
+      return Math.max(0, Math.round(v));
+    }
+
+    function toast(msg, time) {
+      try {
+        if (window.Lampa && Lampa.Toast) {
+          Lampa.Toast.show({ title: '' + msg, time: time || 4000 });
+        } else if (window.Lampa && Lampa.Noty) {
+          Lampa.Noty.show('' + msg);
+        }
+      } catch (e) {}
+    }
+
+    function parseClock(str) {
+      if (!str) return NaN;
+      var s = String(str).trim();
+      if (s.indexOf(':') === -1) return NaN;
+      var parts = s.split(':');
+      var total = 0;
+      for (var i = 0; i < parts.length; i++) {
+        var v = parseInt(parts[i], 10);
+        if (isNaN(v)) return NaN;
+        total = total * 60 + v;
+      }
+      return total;
+    }
+
+    function fmtTime(sec) {
+      var s = Math.max(0, Math.round(sec));
+      var m = Math.floor(s / 60);
+      var r = s % 60;
+      return m + ':' + (r < 10 ? '0' : '') + r;
+    }
+
+    function md5(str) {
+      var s = unescape(encodeURIComponent(String(str)));
+      var n = s.length;
+      var words = [];
+      for (var i = 0; i < n; i++) {
+        words[i >> 2] |= (s.charCodeAt(i) & 0xff) << ((i % 4) * 8);
+      }
+      words[n >> 2] |= 0x80 << ((n % 4) * 8);
+      var len = (((n + 8) >> 6) + 1) * 16;
+      while (words.length < len) words.push(0);
+      words[len - 2] = (n * 8) & 0xffffffff;
+      words[len - 1] = Math.floor(n / 0x20000000);
+
+      function add(x, y) {
+        var l = (x & 0xffff) + (y & 0xffff);
+        var m = (x >> 16) + (y >> 16) + (l >> 16);
+        return (m << 16) | (l & 0xffff);
+      }
+      function rol(v, c) { return (v << c) | (v >>> (32 - c)); }
+      function cmn(q, a, b, x, s2, t) { return add(rol(add(add(a, q), add(x, t)), s2), b); }
+      function ff(a, b, c, d, x, s2, t) { return cmn((b & c) | ((~b) & d), a, b, x, s2, t); }
+      function gg(a, b, c, d, x, s2, t) { return cmn((b & d) | (c & (~d)), a, b, x, s2, t); }
+      function hh(a, b, c, d, x, s2, t) { return cmn(b ^ c ^ d, a, b, x, s2, t); }
+      function ii(a, b, c, d, x, s2, t) { return cmn(c ^ (b | (~d)), a, b, x, s2, t); }
+
+      var a = 1732584193, b = -271733879, c = -1732584194, d = 271733878;
+      for (var k = 0; k < len; k += 16) {
+        var oa = a, ob = b, oc = c, od = d;
+        a = ff(a, b, c, d, words[k + 0], 7, -680876936);
+        d = ff(d, a, b, c, words[k + 1], 12, -389564586);
+        c = ff(c, d, a, b, words[k + 2], 17, 606105819);
+        b = ff(b, c, d, a, words[k + 3], 22, -1044525330);
+        a = ff(a, b, c, d, words[k + 4], 7, -176418897);
+        d = ff(d, a, b, c, words[k + 5], 12, 1200080426);
+        c = ff(c, d, a, b, words[k + 6], 17, -1473231341);
+        b = ff(b, c, d, a, words[k + 7], 22, -45705983);
+        a = ff(a, b, c, d, words[k + 8], 7, 1770035416);
+        d = ff(d, a, b, c, words[k + 9], 12, -1958414417);
+        c = ff(c, d, a, b, words[k + 10], 17, -42063);
+        b = ff(b, c, d, a, words[k + 11], 22, -1990404162);
+        a = ff(a, b, c, d, words[k + 12], 7, 1804603682);
+        d = ff(d, a, b, c, words[k + 13], 12, -40341101);
+        c = ff(c, d, a, b, words[k + 14], 17, -1502002290);
+        b = ff(b, c, d, a, words[k + 15], 22, 1236535329);
+
+        a = gg(a, b, c, d, words[k + 1], 5, -165796510);
+        d = gg(d, a, b, c, words[k + 6], 9, -1069501632);
+        c = gg(c, d, a, b, words[k + 11], 14, 643717713);
+        b = gg(b, c, d, a, words[k + 0], 20, -373897302);
+        a = gg(a, b, c, d, words[k + 5], 5, -701558691);
+        d = gg(d, a, b, c, words[k + 10], 9, 38016083);
+        c = gg(c, d, a, b, words[k + 15], 14, -660478335);
+        b = gg(b, c, d, a, words[k + 4], 20, -405537848);
+        a = gg(a, b, c, d, words[k + 9], 5, 568446438);
+        d = gg(d, a, b, c, words[k + 14], 9, -1019803690);
+        c = gg(c, d, a, b, words[k + 3], 14, -187363961);
+        b = gg(b, c, d, a, words[k + 8], 20, 1163531501);
+        a = gg(a, b, c, d, words[k + 13], 5, -1444681467);
+        d = gg(d, a, b, c, words[k + 2], 9, -51403784);
+        c = gg(c, d, a, b, words[k + 7], 14, 1735328473);
+        b = gg(b, c, d, a, words[k + 12], 20, -1926607734);
+
+        a = hh(a, b, c, d, words[k + 5], 4, -378558);
+        d = hh(d, a, b, c, words[k + 8], 11, -2022574463);
+        c = hh(c, d, a, b, words[k + 11], 16, 1839030562);
+        b = hh(b, c, d, a, words[k + 14], 23, -35309556);
+        a = hh(a, b, c, d, words[k + 1], 4, -1530992060);
+        d = hh(d, a, b, c, words[k + 4], 11, 1272893353);
+        c = hh(c, d, a, b, words[k + 7], 16, -155497632);
+        b = hh(b, c, d, a, words[k + 10], 23, -1094730640);
+        a = hh(a, b, c, d, words[k + 13], 4, 681279174);
+        d = hh(d, a, b, c, words[k + 0], 11, -358537222);
+        c = hh(c, d, a, b, words[k + 3], 16, -722521979);
+        b = hh(b, c, d, a, words[k + 6], 23, 76029189);
+        a = hh(a, b, c, d, words[k + 9], 4, -640364487);
+        d = hh(d, a, b, c, words[k + 12], 11, -421815835);
+        c = hh(c, d, a, b, words[k + 15], 16, 530742520);
+        b = hh(b, c, d, a, words[k + 2], 23, -995338651);
+
+        a = ii(a, b, c, d, words[k + 0], 6, -198630844);
+        d = ii(d, a, b, c, words[k + 7], 10, 1126891415);
+        c = ii(c, d, a, b, words[k + 14], 15, -1416354905);
+        b = ii(b, c, d, a, words[k + 5], 21, -57434055);
+        a = ii(a, b, c, d, words[k + 12], 6, 1700485571);
+        d = ii(d, a, b, c, words[k + 3], 10, -1894986606);
+        c = ii(c, d, a, b, words[k + 10], 15, -1051523);
+        b = ii(b, c, d, a, words[k + 1], 21, -2054922799);
+        a = ii(a, b, c, d, words[k + 8], 6, 1873313359);
+        d = ii(d, a, b, c, words[k + 15], 10, -30611744);
+        c = ii(c, d, a, b, words[k + 6], 15, -1560198380);
+        b = ii(b, c, d, a, words[k + 13], 21, 1309151649);
+        a = ii(a, b, c, d, words[k + 4], 6, -145523070);
+        d = ii(d, a, b, c, words[k + 11], 10, -1120210379);
+        c = ii(c, d, a, b, words[k + 2], 15, 718787259);
+        b = ii(b, c, d, a, words[k + 9], 21, -343485551);
+
+        a = add(a, oa); b = add(b, ob); c = add(c, oc); d = add(d, od);
+      }
+
+      var hex = '0123456789abcdef';
+      var out = '';
+      var arr = [a, b, c, d];
+      for (var w = 0; w < 4; w++) {
+        for (var j = 0; j < 4; j++) {
+          var v = (arr[w] >>> (j * 8)) & 0xff;
+          out += hex.charAt((v >>> 4) & 0x0f) + hex.charAt(v & 0x0f);
+        }
+      }
+      return out;
+    }
+
+    var OPEN_END = 99999;
 
     var LABELS = {
       intro: 'Пропустить заставку',
       recap: 'Пропустить рекап',
       credits: 'Пропустить титры',
-      preview: 'Пропустить превью'
-    };
-    var TYPES = ['intro', 'recap', 'credits', 'preview'];
-
-    var KW = {
-      recap: ['previously on', 'previously in', 'last time on', 'last episode', 'recap',
-        'ранее в сериале', 'ранее в', 'в прошлой серии', 'в предыдущей серии', 'в прошлых сериях'],
-      intro: ['intro', 'opening credits', 'main title', 'main titles', 'title sequence',
-        'theme song', 'theme music', 'opening theme', 'заставка', 'начальные титры'],
-      credits: ['directed by', 'режиссёр', 'режиссер', 'end credits', 'closing credits',
-        'the end', 'конец фильма', 'заключительные титры']
+      preview: 'Пропустить превью',
+      ad: 'Пропустить рекламу',
+      unknown: 'Пропустить'
     };
 
-    /* ---------- настройки ---------- */
+    var SUB_KW = {
+      recap: [
+        'previously on', 'previously in', 'last time on', 'last episode', 'recap',
+        'ранее в сериале', 'ранее в', 'в прошлой серии', 'в предыдущей серии', 'в прошлых сериях',
+        'раніше в серіалі', 'у попередніх серіях', 'у попередній серії'
+      ],
+      intro: [
+        'intro', 'opening credits', 'main title', 'main titles', 'title sequence',
+        'theme song', 'theme music', 'opening theme', 'заставка', 'начальные титры', 'початкові титри'
+      ],
+      credits: [
+        'directed by', 'режиссёр', 'режиссер', 'режисер', 'end credits', 'closing credits',
+        'the end', 'конец фильма', 'заключительные титры', 'кінцеві титри'
+      ]
+    };
 
     var S = {
       keyMap: {
-        enter: [13], space: [32], back: [8, 27, 10009, 461, 4],
-        red: [403], green: [404], yellow: [405], blue: [406]
+        enter: [13, 29443, 65385],
+        space: [32],
+        back: [8, 27, 10009, 461, 4],
+        red: [403],
+        green: [404],
+        yellow: [405],
+        blue: [406]
       },
 
       init: function () {
@@ -62,128 +228,132 @@
           });
         } catch (e) { log('addComponent:', e); }
 
-        function p(o) { try { Lampa.SettingsApi.addParam(o); } catch (e) { log('addParam:', o.param && o.param.name, e); } }
+        function p(o) {
+          try { Lampa.SettingsApi.addParam(o); }
+          catch (e) { log('addParam:', o.param && o.param.name, e); }
+        }
+
+        var modeValues = {
+          full: 'Кнопка весь сегмент',
+          brief: 'Кнопка кратко (7 сек)',
+          auto: 'Автопропуск (4 сек)',
+          off: 'Выключено'
+        };
 
         p({ component: 'skip_intro', param: { name: 'skip_intro_enabled', type: 'trigger', default: true },
           field: { name: 'Включить плагин' } });
-        p({ component: 'skip_intro', param: { name: 'skip_intro_debug', type: 'trigger', default: false },
-          field: { name: 'Отладка', description: 'Показывать на экране, что нашёл плагин' } });
-        p({ component: 'skip_intro', param: { name: 'skip_intro_test', type: 'trigger', default: false },
-          field: { name: 'Тестовый режим', description: 'Кнопка в начале ЛЮБОГО видео' } });
-        p({ component: 'skip_intro', param: { name: 'skip_intro_auto', type: 'trigger', default: false },
-          field: { name: 'Всегда автопропуск' } });
-        p({ component: 'skip_intro', param: { name: 'skip_intro_detect', type: 'trigger', default: true },
-          field: { name: 'Умное обнаружение', description: 'Анализ субтитров и звука, если нет данных в базах' } });
+
+        p({ component: 'skip_intro', param: { name: 'skip_intro_mode_intro', type: 'select', default: 'full', values: modeValues },
+          field: { name: 'Заставка, рекап, превью', description: 'Режим показа кнопки или автопропуска' } });
+
+        p({ component: 'skip_intro', param: { name: 'skip_intro_mode_credits', type: 'select', default: 'full', values: modeValues },
+          field: { name: 'Титры / концовка', description: 'Отдельный режим для финальных титров' } });
+
+        p({ component: 'skip_intro', param: { name: 'skip_intro_auto_ad', type: 'trigger', default: true },
+          field: { name: 'Автопропуск рекламы (ad)', description: 'Мгновенно пропускать рекламные сегменты от балансера' } });
+
+        p({ component: 'skip_intro', param: { name: 'skip_intro_next_on_credits', type: 'trigger', default: true },
+          field: { name: 'Следующая серия на титрах', description: 'Переключать на следующую серию, если титры до конца видео' } });
+
+        p({ component: 'skip_intro', param: { name: 'skip_intro_timeline', type: 'trigger', default: true },
+          field: { name: 'Метки на полосе прогресса', description: 'Отображать сегменты на таймлайне плеера' } });
+
+        p({ component: 'skip_intro', param: { name: 'skip_intro_undo', type: 'trigger', default: true },
+          field: { name: 'Кнопка «Вернуть» после пропуска', description: 'Откат случайного пропуска в течение 8 сек' } });
+
         p({ component: 'skip_intro', param: { name: 'skip_intro_movies', type: 'trigger', default: true },
           field: { name: 'Работать с фильмами' } });
+
+        p({ component: 'skip_intro', param: { name: 'skip_intro_subs_fallback', type: 'trigger', default: true },
+          field: { name: 'Анализ субтитров (резерв)', description: 'Искать заставку/титры по субтитрам, если базы пусты' } });
+
         p({ component: 'skip_intro', param: { name: 'skip_intro_type_intro', type: 'trigger', default: true },
-          field: { name: 'Пропускать заставку (intro)' } });
+          field: { name: 'Сегмент: заставка (intro)' } });
         p({ component: 'skip_intro', param: { name: 'skip_intro_type_recap', type: 'trigger', default: true },
-          field: { name: 'Пропускать рекап (recap)' } });
+          field: { name: 'Сегмент: рекап (recap)' } });
         p({ component: 'skip_intro', param: { name: 'skip_intro_type_credits', type: 'trigger', default: true },
-          field: { name: 'Пропускать титры (credits)' } });
+          field: { name: 'Сегмент: титры (credits)' } });
         p({ component: 'skip_intro', param: { name: 'skip_intro_type_preview', type: 'trigger', default: false },
-          field: { name: 'Пропускать превью (preview)' } });
+          field: { name: 'Сегмент: превью (preview)' } });
+
         p({ component: 'skip_intro',
           param: { name: 'skip_intro_key_skip', type: 'select', default: 'enter',
             values: { enter: 'Enter / OK', space: 'Пробел', red: 'Красная (403)', green: 'Зелёная (404)', yellow: 'Жёлтая (405)', blue: 'Синяя (406)' } },
           field: { name: 'Кнопка «Пропустить»' } });
+
         p({ component: 'skip_intro',
           param: { name: 'skip_intro_key_cancel', type: 'select', default: 'back',
             values: { back: 'Назад (Back)', red: 'Красная (403)', green: 'Зелёная (404)', yellow: 'Жёлтая (405)', blue: 'Синяя (406)' } },
-          field: { name: 'Кнопка «Отменить»' } });
+          field: { name: 'Кнопка «Отменить / Вернуть»' } });
+
+        p({ component: 'skip_intro', param: { name: 'skip_intro_debug', type: 'trigger', default: false },
+          field: { name: 'Отладка', description: 'Показывать уведомления о найденных базах и сегментах' } });
+
+        p({ component: 'skip_intro', param: { name: 'skip_intro_test', type: 'trigger', default: false },
+          field: { name: 'Тестовый режим', description: 'Тестовая заставка 3–180с в начале любого видео' } });
       },
 
       f: function (name, def) {
-        try { var v = Lampa.Storage.field(name); return (v === undefined || v === null) ? def : v; }
-        catch (e) { return def; }
+        try {
+          var v = Lampa.Storage.field(name);
+          return (v === undefined || v === null) ? def : v;
+        } catch (e) { return def; }
       },
       enabled: function () { return this.f('skip_intro_enabled', true) !== false; },
-      debug: function () { return this.f('skip_intro_debug', false) === true; },
-      test: function () { return this.f('skip_intro_test', false) === true; },
-      auto: function () { return this.f('skip_intro_auto', false) === true; },
-      detect: function () { return this.f('skip_intro_detect', true) !== false; },
+      modeIntro: function () { return this.f('skip_intro_mode_intro', 'full') || 'full'; },
+      modeCredits: function () { return this.f('skip_intro_mode_credits', 'full') || 'full'; },
+      autoAd: function () { return this.f('skip_intro_auto_ad', true) !== false; },
+      nextOnCredits: function () { return this.f('skip_intro_next_on_credits', true) !== false; },
+      timeline: function () { return this.f('skip_intro_timeline', true) !== false; },
+      undoEnabled: function () { return this.f('skip_intro_undo', true) !== false; },
       movies: function () { return this.f('skip_intro_movies', true) !== false; },
-      typeOn: function (t) { return this.f('skip_intro_type_' + t, true) !== false; },
-      skipKeys: function () { var k = this.f('skip_intro_key_skip', 'enter'); return this.keyMap[k] || this.keyMap.enter; },
-      cancelKeys: function () { var k = this.f('skip_intro_key_cancel', 'back'); return this.keyMap[k] || this.keyMap.back; }
-    };
-
-    /* ---------- smart skip ---------- */
-
-    var Smart = {
-      all: function () {
-        try { var r = Lampa.Storage.get('skip_intro_smart', '{}'); return typeof r === 'string' ? JSON.parse(r) : (r || {}); }
-        catch (e) { return {}; }
+      subsFallback: function () { return this.f('skip_intro_subs_fallback', true) !== false; },
+      typeOn: function (t) {
+        if (t === 'ad' || t === 'unknown') return true;
+        return this.f('skip_intro_type_' + t, t !== 'preview') !== false;
       },
-      save: function (o) { try { Lampa.Storage.set('skip_intro_smart', JSON.stringify(o)); } catch (e) {} },
-      has: function (k, t) { return k ? this.all()[k + '|' + t] === true : false; },
-      set: function (k, t, v) {
-        if (!k) return;
-        var o = this.all();
-        if (v) o[k + '|' + t] = true; else delete o[k + '|' + t];
-        this.save(o);
-      }
+      skipKeys: function () { var k = this.f('skip_intro_key_skip', 'enter'); return this.keyMap[k] || this.keyMap.enter; },
+      cancelKeys: function () { var k = this.f('skip_intro_key_cancel', 'back'); return this.keyMap[k] || this.keyMap.back; },
+      debug: function () { return this.f('skip_intro_debug', false) === true; },
+      test: function () { return this.f('skip_intro_test', false) === true; }
     };
-
-    /* ---------- кэш баз (7 дней) ---------- */
 
     var Cache = {
-      ttl: 7 * 24 * 3600 * 1000,
-      id: function (m) {
-        var base = m.tmdbId != null ? 'tmdb' + m.tmdbId : (m.imdbId ? 'imdb' + m.imdbId : null);
-        if (!base) return null;
-        return base + (m.isMovie ? '|mv' : '|s' + m.season + 'e' + m.episode);
-      },
-      get: function (m) {
-        var k = this.id(m); if (!k) return null;
+      mem: {},
+      ttlHit: 7 * 24 * 3600 * 1000,
+      ttlMiss: 10 * 60 * 1000,
+
+      get: function (key) {
+        var now = Date.now();
+        var m = this.mem[key];
+        if (m) {
+          if (!m.exp || now < m.exp) return m.val;
+          delete this.mem[key];
+        }
         try {
-          var raw = localStorage.getItem('skipintro3_' + k);
-          if (!raw && m.tmdbId != null && !m.isMovie && m.season != null) {
-            raw = localStorage.getItem('skip_' + m.tmdbId + '_s' + m.season + '_e' + m.episode);
-          }
+          var raw = localStorage.getItem('skipv4_' + key);
           if (!raw) return null;
-          var r = JSON.parse(raw);
-          if (!r || !r._ts || Date.now() - r._ts > this.ttl) { localStorage.removeItem('skipintro3_' + k); return null; }
-          return r.segments || [];
+          var parsed = JSON.parse(raw);
+          if (!parsed || (parsed.exp && now >= parsed.exp)) {
+            localStorage.removeItem('skipv4_' + key);
+            return null;
+          }
+          this.mem[key] = parsed;
+          return parsed.val;
         } catch (e) { return null; }
       },
-      set: function (m, segs) {
-        var k = this.id(m); if (!k) return;
-        try { localStorage.setItem('skipintro3_' + k, JSON.stringify({ segments: segs, _ts: Date.now() })); } catch (e) {}
+
+      set: function (key, val, ttlMs) {
+        var exp = ttlMs ? (Date.now() + ttlMs) : 0;
+        var rec = { val: val, exp: exp };
+        this.mem[key] = rec;
+        try {
+          localStorage.setItem('skipv4_' + key, JSON.stringify(rec));
+        } catch (e) {}
       }
     };
-
-    /* ---------- кэш детекции (30 дней) ---------- */
-
-    var DC = {
-      all: function () {
-        try { var r = Lampa.Storage.get('skip_intro_detected', '{}'); return typeof r === 'string' ? JSON.parse(r) : (r || {}); }
-        catch (e) { return {}; }
-      },
-      save: function (o) { try { Lampa.Storage.set('skip_intro_detected', JSON.stringify(o)); } catch (e) {} },
-      key: function (m) {
-        if (!m || m.tmdbId == null) return null;
-        return m.isMovie ? m.tmdbId + '_mv' : m.tmdbId + '_s' + m.season + '_e' + m.episode;
-      },
-      get: function (m) {
-        var k = this.key(m); if (!k) return null;
-        var r = this.all()[k];
-        if (!r) return null;
-        if (!r._ts || Date.now() - r._ts > 30 * 24 * 3600 * 1000) { var o = this.all(); delete o[k]; this.save(o); return null; }
-        return r.segments || null;
-      },
-      set: function (m, segs) {
-        var k = this.key(m); if (!k || !segs || !segs.length) return;
-        var o = this.all(); o[k] = { segments: segs, _ts: Date.now() }; this.save(o);
-      }
-    };
-
-    /* ---------- сеть ---------- */
 
     var Net = {
-      delay: function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); },
-
       proxied: function (url) {
         try {
           var fn = window.Lampa && Lampa.Utils && (Lampa.Utils.proxyUrl || Lampa.Utils.proxy);
@@ -195,226 +365,1567 @@
         return null;
       },
 
-      once: function (url) {
+      xhr: function (url, opts) {
+        opts = opts || {};
         return new Promise(function (resolve, reject) {
-          var done = false, xhr = new XMLHttpRequest();
-          var t = setTimeout(function () {
+          var done = false;
+          var x = new XMLHttpRequest();
+          var method = opts.method || 'GET';
+          var timeout = opts.timeout || 6000;
+          var timer = setTimeout(function () {
+            if (done) return;
             done = true;
-            try { xhr.abort(); } catch (e) {}
+            try { x.abort(); } catch (e) {}
             reject(new Error('timeout'));
-          }, 10000);
-          xhr.open('GET', url, true);
-          xhr.setRequestHeader('Accept', 'application/json');
-          xhr.onreadystatechange = function () {
-            if (xhr.readyState !== 4 || done) return;
-            clearTimeout(t);
-            if (xhr.status >= 200 && xhr.status < 300) {
-              try { resolve(JSON.parse(xhr.responseText)); } catch (e) { reject(e); }
-            } else if (xhr.status === 204 || xhr.status === 404) {
-              resolve(null);
-            } else {
-              reject(new Error('HTTP ' + xhr.status));
+          }, timeout);
+
+          try {
+            x.open(method, url, true);
+            if (!opts.raw) x.setRequestHeader('Accept', 'application/json');
+            if (opts.headers) {
+              for (var k in opts.headers) {
+                if (Object.prototype.hasOwnProperty.call(opts.headers, k)) {
+                  try { x.setRequestHeader(k, opts.headers[k]); } catch (he) {}
+                }
+              }
             }
-          };
-          xhr.onerror = function () { clearTimeout(t); reject(new Error('network')); };
-          xhr.send();
+            x.onreadystatechange = function () {
+              if (x.readyState !== 4 || done) return;
+              done = true;
+              clearTimeout(timer);
+              if (x.status >= 200 && x.status < 300) {
+                if (opts.raw) {
+                  resolve(x.responseText);
+                } else {
+                  try { resolve(JSON.parse(x.responseText)); }
+                  catch (e) { reject(e); }
+                }
+              } else if (x.status === 204 || x.status === 404) {
+                resolve(null);
+              } else {
+                reject(new Error('HTTP ' + x.status));
+              }
+            };
+            x.onerror = function () {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              reject(new Error('network'));
+            };
+            x.send(opts.body || null);
+          } catch (e) {
+            if (!done) {
+              done = true;
+              clearTimeout(timer);
+              reject(e);
+            }
+          }
         });
       },
 
-      get: function (url) {
-        var self = this;
-        function go(left, d) {
-          return self.once(url).catch(function (e) {
-            var m = e && e.message || '';
-            if (left > 0 && (m === 'network' || m === 'timeout' || /^HTTP 5/.test(m))) {
-              return self.delay(d).then(function () { return go(left - 1, d * 2); });
+      reguest: function (url, opts) {
+        opts = opts || {};
+        return new Promise(function (resolve, reject) {
+          if (!window.Lampa || typeof Lampa.Reguest !== 'function') {
+            reject(new Error('no_reguest'));
+            return;
+          }
+          var done = false;
+          var net = new Lampa.Reguest();
+          var timeout = opts.timeout || 6000;
+          var timer = setTimeout(function () {
+            if (done) return;
+            done = true;
+            try { net.clear(); } catch (e) {}
+            reject(new Error('timeout'));
+          }, timeout);
+
+          var params = {
+            dataType: opts.raw ? 'text' : 'json',
+            headers: opts.headers || {}
+          };
+          if (opts.method === 'POST') {
+            params.type = 'POST';
+          }
+
+          try {
+            net.timeout(timeout);
+            net.silent(
+              url,
+              function (data) {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                if (!opts.raw && typeof data === 'string') {
+                  try { resolve(JSON.parse(data)); } catch (e) { resolve(null); }
+                } else {
+                  resolve(data);
+                }
+              },
+              function (err) {
+                if (done) return;
+                done = true;
+                clearTimeout(timer);
+                if (err && (err.status === 404 || err.status === 204)) {
+                  resolve(null);
+                } else {
+                  reject(err || new Error('reguest_err'));
+                }
+              },
+              opts.body || false,
+              params
+            );
+          } catch (e) {
+            if (!done) {
+              done = true;
+              clearTimeout(timer);
+              reject(e);
             }
-            throw e;
+          }
+        });
+      },
+
+      request: function (url, opts) {
+        var self = this;
+        opts = opts || {};
+        if (opts.preferNative && window.Lampa && typeof Lampa.Reguest === 'function') {
+          return self.reguest(url, opts).catch(function () {
+            return self.xhr(url, opts);
+          }).catch(function () {
+            var p = self.proxied(url);
+            return p ? self.xhr(p, opts) : null;
           });
         }
-        return go(1, 700).catch(function (e) {
-          if (e && (e.message === 'network' || e.message === 'timeout')) {
-            var p = self.proxied(url);
-            if (p) return self.once(p);
+        return self.xhr(url, opts).catch(function () {
+          return self.reguest(url, opts);
+        }).catch(function () {
+          var p = self.proxied(url);
+          return p ? self.xhr(p, opts) : null;
+        });
+      },
+
+      getJson: function (url, opts) {
+        opts = opts || {};
+        opts.method = 'GET';
+        opts.raw = false;
+        return this.request(url, opts);
+      },
+
+      getText: function (url, opts) {
+        opts = opts || {};
+        opts.method = 'GET';
+        opts.raw = true;
+        return this.request(url, opts);
+      },
+
+      postJson: function (url, payload, headers, extraOpts) {
+        var h = { 'Content-Type': 'application/json; charset=utf-8' };
+        if (headers) {
+          for (var k in headers) {
+            if (Object.prototype.hasOwnProperty.call(headers, k)) h[k] = headers[k];
           }
-          throw e;
+        }
+        var reqOpts = {
+          method: 'POST',
+          raw: false,
+          headers: h,
+          body: typeof payload === 'string' ? payload : JSON.stringify(payload)
+        };
+        if (extraOpts) {
+          for (var ek in extraOpts) {
+            if (Object.prototype.hasOwnProperty.call(extraOpts, ek)) reqOpts[ek] = extraOpts[ek];
+          }
+        }
+        return this.request(url, reqOpts);
+      }
+    };
+
+    var TMDB = {
+      apiUrl: function (path) {
+        try {
+          if (window.Lampa && Lampa.TMDB && typeof Lampa.TMDB.api === 'function') {
+            return Lampa.TMDB.api(path);
+          }
+        } catch (e) {}
+        var key = '4ef0d7355d9ffb5151e987764708ce96';
+        try {
+          if (window.Lampa && Lampa.TMDB && typeof Lampa.TMDB.key === 'function') {
+            key = Lampa.TMDB.key() || key;
+          }
+        } catch (e) {}
+        var sep = path.indexOf('?') !== -1 ? '&' : '?';
+        return 'https://api.themoviedb.org/3/' + path + sep + 'api_key=' + encodeURIComponent(key);
+      },
+
+      getImdbId: function (tmdbId, isMovie) {
+        if (tmdbId == null) return Promise.resolve(null);
+        var ck = 'imdb_' + (isMovie ? 'm_' : 't_') + tmdbId;
+        var cached = Cache.get(ck);
+        if (cached !== null) return Promise.resolve(cached || null);
+
+        var path = (isMovie ? 'movie/' : 'tv/') + tmdbId + '/external_ids';
+        return Net.getJson(this.apiUrl(path)).then(function (j) {
+          var id = (j && typeof j.imdb_id === 'string' && j.imdb_id.indexOf('tt') === 0) ? j.imdb_id : '';
+          Cache.set(ck, id, id ? Cache.ttlHit : Cache.ttlMiss);
+          return id || null;
+        }).catch(function () { return null; });
+      },
+
+      getTmdbId: function (imdbId, isMovie) {
+        if (!imdbId) return Promise.resolve(null);
+        var ck = 'tmdb_' + (isMovie ? 'm_' : 't_') + imdbId;
+        var cached = Cache.get(ck);
+        if (cached !== null) return Promise.resolve(cached > 0 ? cached : null);
+
+        var path = 'find/' + encodeURIComponent(imdbId) + '?external_source=imdb_id';
+        return Net.getJson(this.apiUrl(path)).then(function (j) {
+          var list = j ? (isMovie ? j.movie_results : j.tv_results) : null;
+          var id = (list && list.length && list[0] && list[0].id) ? toInt(list[0].id) : -1;
+          Cache.set(ck, id || -1, id > 0 ? Cache.ttlHit : Cache.ttlMiss);
+          return id > 0 ? id : null;
+        }).catch(function () { return null; });
+      },
+
+      getTvInfo: function (tmdbId) {
+        if (tmdbId == null) return Promise.resolve(null);
+        var ck = 'tvinfo2_' + tmdbId;
+        var cached = Cache.get(ck);
+        if (cached !== null) return Promise.resolve(cached);
+
+        return Net.getJson(this.apiUrl('tv/' + tmdbId)).then(function (j) {
+          if (!j || typeof j !== 'object') return null;
+          var seasons = [];
+          if (Array.isArray(j.seasons)) {
+            for (var i = 0; i < j.seasons.length; i++) {
+              seasons.push({
+                season_number: j.seasons[i].season_number,
+                episode_count: j.seasons[i].episode_count
+              });
+            }
+          }
+          var genres = [];
+          if (Array.isArray(j.genres)) {
+            for (var g = 0; g < j.genres.length; g++) {
+              if (j.genres[g] && j.genres[g].id != null) genres.push(toInt(j.genres[g].id));
+            }
+          }
+          var slim = {
+            seasons: seasons,
+            original_language: j.original_language || '',
+            origin_country: Array.isArray(j.origin_country) ? j.origin_country : [],
+            original_name: j.original_name || '',
+            genres: genres
+          };
+          Cache.set(ck, slim, Cache.ttlHit);
+          return slim;
+        }).catch(function () { return null; });
+      },
+
+      absEpisode: function (tmdbId, season, episode) {
+        if (tmdbId == null || season < 1 || episode < 1) return Promise.resolve(-1);
+        if (season === 1) return Promise.resolve(episode);
+        return this.getTvInfo(tmdbId).then(function (info) {
+          if (!info || !info.seasons) return -1;
+          var found = 0, total = 0;
+          for (var i = 0; i < info.seasons.length; i++) {
+            var sn = info.seasons[i].season_number || 0;
+            if (sn >= 1 && sn < season) {
+              total += (info.seasons[i].episode_count || 0);
+              found++;
+            }
+          }
+          return found === season - 1 ? (total + episode) : -1;
         });
       }
     };
 
-    /* ---------- базы сегментов ---------- */
+    var ARM = {
+      resolve: function (imdbId, season, episode, targetField) {
+        if (!imdbId) return Promise.resolve(null);
+        var ck = 'arm_' + imdbId;
+        var cached = Cache.get(ck);
+        var p = cached !== null
+          ? Promise.resolve(cached)
+          : Net.getJson('https://arm.haglund.dev/api/v2/imdb?id=' + encodeURIComponent(imdbId)).then(function (arr) {
+              var out = Array.isArray(arr) ? arr : [];
+              Cache.set(ck, out, out.length ? Cache.ttlHit : Cache.ttlMiss);
+              return out;
+            }).catch(function () { return []; });
+
+        return p.then(function (arr) {
+          if (!arr || !arr.length) return null;
+
+          var hasSeasonTags = false;
+          var season1Entry = null;
+          var untaggedEntry = null;
+
+          for (var i = 0; i < arr.length; i++) {
+            var it = arr[i];
+            if (!it || it[targetField] == null) continue;
+
+            if (season >= 1) {
+              var sn = -1;
+              if (it['themoviedb-season'] != null) sn = toInt(it['themoviedb-season']);
+              else if (it['thetvdb-season'] != null) sn = toInt(it['thetvdb-season']);
+              else if (!untaggedEntry && it.media !== 'MOVIE') untaggedEntry = it;
+
+              if (sn !== null && sn >= 0) hasSeasonTags = true;
+              if (sn === season) {
+                return { id: toInt(it[targetField]), episode: episode };
+              }
+              if (sn === 1 && !season1Entry && it.media !== 'MOVIE') {
+                season1Entry = it;
+              }
+            } else {
+              if (it.media === 'MOVIE') {
+                return { id: toInt(it[targetField]), episode: episode };
+              }
+            }
+          }
+
+          if (season > 1 && season1Entry && season1Entry.themoviedb != null && episode >= 1) {
+            return TMDB.getTvInfo(toInt(season1Entry.themoviedb)).then(function (info) {
+              if (info && info.seasons) {
+                var cnt = 0, epCnt = 0;
+                for (var q = 0; q < info.seasons.length; q++) {
+                  if ((info.seasons[q].season_number || 0) >= 1) {
+                    cnt++;
+                    epCnt = info.seasons[q].episode_count || 0;
+                  }
+                }
+                if (cnt === 1 && episode <= epCnt) {
+                  return { id: toInt(season1Entry[targetField]), episode: episode };
+                }
+              }
+              return null;
+            });
+          }
+
+          if (untaggedEntry && !hasSeasonTags) {
+            if (season === 1) {
+              return { id: toInt(untaggedEntry[targetField]), episode: episode };
+            }
+            var tmdbRef = toInt(untaggedEntry.themoviedb);
+            return TMDB.absEpisode(tmdbRef, season, episode).then(function (absEp) {
+              if (absEp >= 1) return { id: toInt(untaggedEntry[targetField]), episode: absEp };
+              return null;
+            });
+          }
+
+          return null;
+        });
+      }
+    };
+
+    function pushSeg(list, start, end, type, priority, source, category) {
+      var a = toNum(start);
+      var b = toNum(end);
+      if (isNaN(a) && !isNaN(b) && type !== 'credits') a = 0;
+      if (category !== 'ad' && a < 1) a = 1;
+      if (a < 0) a = 0;
+      if (isNaN(a) || isNaN(b) || b <= a) return;
+      list.push({
+        start: a,
+        end: b,
+        type: type || 'unknown',
+        category: category || 'skip',
+        priority: priority || 100,
+        source: source || '',
+        agreed: false,
+        skipped: false,
+        isEnding: false,
+        reachesEnd: false
+      });
+    }
+
+    var CN = {
+      UA: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
+      WBI_TAB: [
+        46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
+        27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
+        37, 48, 7, 16, 24, 55, 40, 61, 26, 17, 0, 1, 60, 51, 30, 4,
+        22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11, 36, 20, 34, 44, 52
+      ],
+      ZH_NUMS: '\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341',
+
+      originInfo: function (tmdbId) {
+        if (tmdbId == null) return Promise.resolve(null);
+        return TMDB.getTvInfo(tmdbId).then(function (info) {
+          if (!info || !info.original_name) return null;
+          var isCn = info.original_language === 'zh' || has(info.origin_country, 'CN');
+          if (!isCn) return null;
+          return { title: info.original_name, isAnim: has(info.genres, 16) };
+        }).catch(function () { return null; });
+      },
+
+      parseSeasonTag: function (suffix) {
+        if (!suffix) return 0;
+        var m = String(suffix).match(/\u7b2c([\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341\d]+)\u5b63/);
+        if (!m) return 0;
+        var raw = m[1];
+        if (raw.length === 1) {
+          var zi = this.ZH_NUMS.indexOf(raw);
+          if (zi >= 0) return zi + 1;
+        }
+        var n = parseInt(raw, 10);
+        return (!isNaN(n) && n > 0) ? n : 0;
+      },
+
+      matchSeason: function (suffixes, tmdbId, season) {
+        var hasAnyTag = false;
+        var baseIdx = -1;
+        for (var i = 0; i < suffixes.length; i++) {
+          var s = String(suffixes[i] || '').trim();
+          var sn = this.parseSeasonTag(s);
+          if (sn === season) return Promise.resolve([i, 0]);
+          if (sn > 0) hasAnyTag = true;
+          if (!s && baseIdx < 0) baseIdx = i;
+        }
+        if (baseIdx < 0 || (season > 1 && hasAnyTag)) return Promise.resolve(null);
+        if (season === 1) return Promise.resolve([baseIdx, 0]);
+        return TMDB.absEpisode(tmdbId, season, 1).then(function (absStart) {
+          return absStart >= 1 ? [baseIdx, absStart - 1] : null;
+        });
+      },
+
+      fromMarks: function (marks, dur, allowShift, sourceName) {
+        var segs = [];
+        if (!marks || marks.length < 5) return { segments: segs, signal: 0, name: sourceName };
+        var refDur = marks[0];
+        var close = dur > 0 && Math.abs(refDur - dur) <= 5;
+        var prio = close ? 270 : 100;
+        var sig = close ? 0.9 : 0.4;
+        var shift = (allowShift && dur > 0 && !close) ? (refDur - dur) : 0;
+        if (shift <= 0 || shift > 60) shift = 0;
+
+        pushSeg(segs, marks[1], marks[2] - shift, 'intro', prio, sourceName, 'skip');
+        if (close || dur <= 0 || marks[4] <= dur + 5) {
+          pushSeg(segs, marks[3], marks[4], 'credits', prio, sourceName, 'skip');
+        }
+        return { segments: segs, signal: segs.length ? sig : 0, name: sourceName };
+      },
+
+      wbiKey: function () {
+        var self = this;
+        var cached = Cache.get('bili_wbi');
+        if (cached) return Promise.resolve(cached);
+        return Net.getJson('https://api.bilibili.com/x/web-interface/nav', {
+          preferNative: true,
+          headers: { 'User-Agent': self.UA, 'Referer': 'https://www.bilibili.com/' }
+        }).then(function (j) {
+          var img = j && j.data && j.data.wbi_img;
+          if (!img || !img.img_url || !img.sub_url) return null;
+          function stem(u) {
+            var sl = u.lastIndexOf('/');
+            var fn = sl >= 0 ? u.substring(sl + 1) : u;
+            var dot = fn.indexOf('.');
+            return dot >= 0 ? fn.substring(0, dot) : fn;
+          }
+          var raw = stem(img.img_url) + stem(img.sub_url);
+          if (raw.length < 64) return null;
+          var key = '';
+          for (var i = 0; i < 32; i++) key += raw.charAt(self.WBI_TAB[i]);
+          Cache.set('bili_wbi', key, 24 * 3600 * 1000);
+          return key;
+        }).catch(function () { return null; });
+      },
+
+      parseJsonp: function (txt) {
+        if (!txt) return null;
+        var s = String(txt);
+        var a = s.indexOf('{');
+        var b = s.lastIndexOf('}');
+        if (a < 0 || b <= a) return null;
+        try { return JSON.parse(s.substring(a, b + 1)); }
+        catch (e) { return null; }
+      }
+    };
 
     var Sources = {
-      theintrodb: function (m) {
-        var u = 'https://api.theintrodb.org/v2/media?tmdb_id=' + m.tmdbId;
-        if (!m.isMovie) u += '&season=' + m.season + '&episode=' + m.episode;
-        return Net.get(u).then(function (j) {
-          var s = [];
+      theintrodb: function (meta) {
+        var qs = [];
+        if (meta.tmdbId != null) qs.push('tmdb_id=' + meta.tmdbId);
+        else if (meta.imdbId) qs.push('imdb_id=' + encodeURIComponent(meta.imdbId));
+        else return Promise.resolve({ segments: [], signal: 0, name: 'TheIntroDB' });
+
+        if (!meta.isMovie) {
+          qs.push('season=' + meta.season);
+          qs.push('episode=' + meta.episode);
+        }
+
+        return Net.getJson('https://api.theintrodb.org/v4/media?' + qs.join('&')).then(function (j) {
+          var segs = [];
           if (j) {
-            for (var i = 0; i < TYPES.length; i++) {
-              var list = j[TYPES[i]];
-              if (Array.isArray(list)) {
-                for (var q = 0; q < list.length; q++) {
-                  var it = list[q]; if (!it) continue;
-                  var a = it.start_ms != null ? it.start_ms / 1000 : it.start;
-                  var b = it.end_ms != null ? it.end_ms / 1000 : it.end;
-                  if (b > a) s.push({ type: TYPES[i], start: a, end: b, confidence: 'high', source: 'theintrodb' });
+            var map = ['intro', 'recap', 'credits', 'preview'];
+            for (var i = 0; i < map.length; i++) {
+              var t = map[i];
+              var arr = j[t];
+              if (!Array.isArray(arr)) continue;
+              for (var q = 0; q < arr.length; q++) {
+                var it = arr[q];
+                if (!it) continue;
+                var a = it.start_ms != null ? it.start_ms / 1000 : NaN;
+                var endRaw = it.end_ms != null ? it.end_ms : NaN;
+                var isOpen = isNaN(endRaw);
+                if (!isOpen || t === 'credits' || t === 'preview') {
+                  pushSeg(segs, a, isOpen ? OPEN_END : (endRaw / 1000), t, 100, 'TheIntroDB', 'skip');
                 }
               }
             }
           }
-          return s;
-        });
+          return { segments: segs, signal: segs.length ? 0.8 : 0, name: 'TheIntroDB' };
+        }).catch(function () { return { segments: [], signal: 0, name: 'TheIntroDB' }; });
       },
 
-      introdbapp: function (m) {
-        var id = m.imdbId ? 'imdb=' + encodeURIComponent(m.imdbId) : 'tmdb=' + m.tmdbId;
-        var a = 'https://api.introdb.app/get_intros?' + id;
-        var b = 'https://api.introdb.app/get_credits?' + id;
-        if (!m.isMovie) {
-          a += '&season=' + m.season + '&episode=' + m.episode;
-          b += '&season=' + m.season + '&episode=' + m.episode;
+      introdb: function (meta) {
+        if (!meta.imdbId) return Promise.resolve({ segments: [], signal: 0, name: 'IntroDB' });
+        var qs = ['imdb_id=' + encodeURIComponent(meta.imdbId)];
+        if (meta.isMovie) {
+          qs.push('is_movie=true');
+        } else {
+          if (meta.season < 1 || meta.episode < 1) return Promise.resolve({ segments: [], signal: 0, name: 'IntroDB' });
+          qs.push('season=' + meta.season);
+          qs.push('episode=' + meta.episode);
         }
-        return Promise.all([
-          Net.get(a).catch(function () { return null; }),
-          Net.get(b).catch(function () { return null; })
-        ]).then(function (r) {
-          var s = [];
-          if (r[0] && r[0].start != null && r[0].end != null && r[0].end > r[0].start) {
-            s.push({ type: 'intro', start: r[0].start, end: r[0].end, confidence: 'high', source: 'introdb' });
-          }
-          if (r[1] && r[1].start != null && r[1].end != null && r[1].end > r[1].start) {
-            s.push({ type: 'credits', start: r[1].start, end: r[1].end, confidence: 'high', source: 'introdb' });
-          }
-          return s;
-        });
-      },
 
-      introhater: function (m) {
-        if (!m.imdbId) return Promise.resolve([]);
-        var p = m.isMovie ? m.imdbId : (m.imdbId + ':' + m.season + ':' + m.episode);
-        return Net.get('https://introhater.com/api/segments/' + encodeURIComponent(p)).then(function (j) {
-          var s = [];
-          if (Array.isArray(j)) {
-            for (var i = 0; i < j.length; i++) {
-              var it = j[i];
-              if (!it || it.start == null || it.end == null || it.end <= it.start) continue;
-              var t = 'intro', l = (it.label || '').toLowerCase();
-              if (l.indexOf('credit') !== -1 || l === 'ed') t = 'credits';
-              else if (l.indexOf('recap') !== -1) t = 'recap';
-              else if (l.indexOf('preview') !== -1) t = 'preview';
-              s.push({ type: t, start: it.start, end: it.end, confidence: 'high', source: 'introhater' });
+        return Net.getJson('https://api.introdb.app/segments?' + qs.join('&'), { preferNative: true }).then(function (j) {
+          var segs = [];
+          var maxSig = 0;
+          if (j) {
+            var pairs = [['intro', 'intro'], ['recap', 'recap'], ['outro', 'credits']];
+            for (var i = 0; i < pairs.length; i++) {
+              var obj = j[pairs[i][0]];
+              if (!obj) continue;
+              var a = obj.start_sec != null ? obj.start_sec : (obj.start_ms != null ? obj.start_ms / 1000 : NaN);
+              var b = obj.end_sec != null ? obj.end_sec : (obj.end_ms != null ? obj.end_ms / 1000 : NaN);
+              pushSeg(segs, a, b, pairs[i][1], 100, 'IntroDB', 'skip');
+              var sub = toNum(obj.submission_count); if (isNaN(sub)) sub = 1;
+              var conf = toNum(obj.confidence); if (isNaN(conf)) conf = 0.5;
+              maxSig = Math.max(maxSig, Math.min(1, sub / 3) * conf);
             }
           }
-          return s;
-        });
+          return { segments: segs, signal: segs.length ? maxSig : 0, name: 'IntroDB' };
+        }).catch(function () { return { segments: [], signal: 0, name: 'IntroDB' }; });
       },
 
-      load: function (meta) {
-        var cached = Cache.get(meta);
-        if (cached) { log('базы: из кэша, сегментов:', cached.length); return Promise.resolve(cached); }
+      skipdb: function (meta, dur) {
+        if (!meta.imdbId) return Promise.resolve({ segments: [], signal: 0, name: 'SkipDB' });
+        if (meta.isMovie && !(dur > 0)) return Promise.resolve({ segments: [], signal: 0, name: 'SkipDB' });
 
-        var canSeries = meta.season != null && meta.episode != null;
-        if (!(meta.isMovie || canSeries)) return Promise.resolve([]);
-
-        var fns = [];
-        if (meta.tmdbId != null) fns.push(this.theintrodb);
-        if (meta.tmdbId != null || meta.imdbId) fns.push(this.introdbapp);
-        if (meta.imdbId) fns.push(this.introhater);
-        if (!fns.length) return Promise.resolve([]);
-
-        var ok = false;
-        function run(i) {
-          if (i >= fns.length) return Promise.resolve([]);
-          return fns[i](meta).then(
-            function (s) { ok = true; return (s && s.length) ? s : run(i + 1); },
-            function (err) { log('база', i, 'ошибка:', err && err.message); return run(i + 1); }
-          );
+        var qs = ['imdb_id=' + encodeURIComponent(meta.imdbId)];
+        if (!meta.isMovie && meta.season >= 1 && meta.episode >= 1) {
+          qs.push('season=' + meta.season);
+          qs.push('episode=' + meta.episode);
         }
-        return run(0).then(function (s) {
-          if (ok) Cache.set(meta, s || []);
-          log('базы: сегментов:', (s || []).length);
-          return s || [];
+        if (dur > 0) qs.push('duration=' + Math.floor(dur));
+
+        return Net.getJson('https://api.skipdb.tv/api/segments?' + qs.join('&')).then(function (j) {
+          var segs = [];
+          var sumConf = 0, cnt = 0;
+          var box = j && j.segments;
+          if (box) {
+            var pairs = [['intro', 'intro'], ['recap', 'recap'], ['outro', 'credits']];
+            for (var i = 0; i < pairs.length; i++) {
+              var obj = box[pairs[i][0]];
+              if (!obj) continue;
+              var a = obj.start_ms != null ? obj.start_ms / 1000 : NaN;
+              var b = obj.end_ms != null ? obj.end_ms / 1000 : NaN;
+              pushSeg(segs, a, b, pairs[i][1], 200, 'SkipDB', 'skip');
+              var c = toNum(obj.confidence);
+              sumConf += isNaN(c) ? 0.5 : c;
+              cnt++;
+            }
+          }
+          return { segments: segs, signal: segs.length ? (cnt > 0 ? sumConf / cnt : 0.5) : 0, name: 'SkipDB' };
+        }).catch(function () { return { segments: [], signal: 0, name: 'SkipDB' }; });
+      },
+
+      aniskip: function (meta, dur) {
+        if (!meta.imdbId) return Promise.resolve({ segments: [], signal: 0, name: 'AniSkip' });
+        var ep = meta.isMovie ? 1 : meta.episode;
+        var sn = meta.isMovie ? -1 : meta.season;
+        if (ep < 1) return Promise.resolve({ segments: [], signal: 0, name: 'AniSkip' });
+
+        function queryOne(malId, epNum, len) {
+          var u = 'https://api.aniskip.com/v2/skip-times/' + malId + '/' + epNum +
+            '?types=op&types=ed&types=recap&episodeLength=' + Math.max(0, len);
+          return Net.getJson(u).then(function (j) {
+            return (j && Array.isArray(j.results)) ? j.results : null;
+          }).catch(function () { return null; });
+        }
+
+        function diffLen(item, d) {
+          return d > 0 ? Math.abs((item.episodeLength || 0) - d) : 0;
+        }
+
+        function absorb(map, arr, d) {
+          if (!arr) return;
+          for (var i = 0; i < arr.length; i++) {
+            var it = arr[i];
+            if (!it || !it.interval) continue;
+            var st = String(it.skipType || '').toLowerCase();
+            var t = 'unknown';
+            if (st.indexOf('recap') !== -1) t = 'recap';
+            else if (st.indexOf('op') !== -1) t = 'intro';
+            else if (st.indexOf('ed') !== -1) t = 'credits';
+            var cur = map[t];
+            if (!cur || diffLen(it, d) < diffLen(cur, d)) map[t] = it;
+          }
+        }
+
+        return ARM.resolve(meta.imdbId, sn, ep, 'myanimelist').then(function (arm) {
+          if (!arm || !arm.id) return { segments: [], signal: 0, name: 'AniSkip' };
+          var reqs = dur > 0
+            ? [queryOne(arm.id, arm.episode, dur), queryOne(arm.id, arm.episode, dur - 18), queryOne(arm.id, arm.episode, 0)]
+            : [queryOne(arm.id, arm.episode, 0)];
+
+          return Promise.all(reqs).then(function (res) {
+            var byType = {};
+            if (dur > 0) {
+              absorb(byType, res[0], dur);
+              absorb(byType, res[1], dur);
+              if (!Object.keys(byType).length) absorb(byType, res[2], dur);
+            } else {
+              absorb(byType, res[0], 0);
+            }
+
+            var segs = [];
+            var exact = false;
+            for (var t in byType) {
+              if (!Object.prototype.hasOwnProperty.call(byType, t)) continue;
+              var it = byType[t];
+              var iv = it.interval;
+              var endT = toNum(iv.endTime);
+              if (dur > 0 && endT > dur + 5) continue;
+              var close = diffLen(it, dur) <= 5;
+              if (close) exact = true;
+              pushSeg(segs, iv.startTime, endT, t, close ? 250 : 100, 'AniSkip', 'skip');
+            }
+            return { segments: segs, signal: segs.length ? (exact ? 0.9 : 0.45) : 0, name: 'AniSkip' };
+          });
+        }).catch(function () { return { segments: [], signal: 0, name: 'AniSkip' }; });
+      },
+
+      animeskip: function (meta, dur) {
+        if (!meta.imdbId) return Promise.resolve({ segments: [], signal: 0, name: 'AnimeSkip' });
+        if (meta.isMovie && !(dur > 0)) return Promise.resolve({ segments: [], signal: 0, name: 'AnimeSkip' });
+        var ep = meta.isMovie ? 1 : meta.episode;
+        var sn = meta.isMovie ? -1 : meta.season;
+        if (ep < 1) return Promise.resolve({ segments: [], signal: 0, name: 'AnimeSkip' });
+
+        function gql(queryStr, field) {
+          return Net.postJson(
+            'https://api.anime-skip.com/graphql',
+            { query: '{ ' + queryStr + ' }' },
+            { 'X-Client-ID': 'ZGfO0sMF3eCwLYf8yMSCJjlynwNGRXWE' }
+          ).then(function (j) {
+            return (j && j.data && Array.isArray(j.data[field])) ? j.data[field] : null;
+          }).catch(function () { return null; });
+        }
+
+        function durDiff(epObj) {
+          return dur > 0 ? Math.abs((epObj.baseDuration || 0) - dur) : 0;
+        }
+
+        return ARM.resolve(meta.imdbId, sn, ep, 'anilist').then(function (arm) {
+          if (!arm || !arm.id) return { segments: [], signal: 0, name: 'AnimeSkip' };
+          var epStr = String(arm.episode);
+          var showCk = 'askip_show_' + arm.id;
+          var cachedShow = Cache.get(showCk);
+          var pShows = cachedShow !== null
+            ? Promise.resolve(cachedShow)
+            : gql('findShowsByExternalId(service: ANILIST, serviceId: "' + arm.id + '") { episodes { id number name baseDuration } }', 'findShowsByExternalId')
+                .then(function (arr) {
+                  if (arr) Cache.set(showCk, arr, Cache.ttlHit);
+                  return arr;
+                });
+
+          return pShows.then(function (shows) {
+            if (!shows || !shows.length) return { segments: [], signal: 0, name: 'AnimeSkip' };
+            var cands = [];
+            for (var i = 0; i < shows.length; i++) {
+              var eps = shows[i] && shows[i].episodes;
+              if (!Array.isArray(eps)) continue;
+              for (var q = 0; q < eps.length; q++) {
+                var e = eps[q];
+                if (!e) continue;
+                if (String(e.number) === epStr || String(e.name) === epStr) {
+                  if (!(durDiff(e) > 60 && (e.baseDuration || 0) < dur)) {
+                    cands.push(e);
+                  }
+                }
+              }
+            }
+            if (!cands.length) return { segments: [], signal: 0, name: 'AnimeSkip' };
+            cands.sort(function (a, b) { return durDiff(a) - durDiff(b); });
+            var top = cands.slice(0, 2);
+
+            function tryCand(idx) {
+              if (idx >= top.length) return Promise.resolve({ segments: [], signal: 0, name: 'AnimeSkip' });
+              var epObj = top[idx];
+              var tsCk = 'askip_ts_' + String(epObj.id).replace(/[^A-Za-z0-9-]/g, '');
+              var cachedTs = Cache.get(tsCk);
+              var pTs = cachedTs !== null
+                ? Promise.resolve(cachedTs)
+                : gql('findTimestampsByEpisodeId(episodeId: "' + epObj.id + '") { at type { name } }', 'findTimestampsByEpisodeId')
+                    .then(function (arr) {
+                      if (arr) Cache.set(tsCk, arr, 24 * 3600 * 1000);
+                      return arr;
+                    });
+
+              return pTs.then(function (ts) {
+                if (!ts || !ts.length) return tryCand(idx + 1);
+                var minAt = 0;
+                for (var k = 0; k < ts.length; k++) {
+                  if (ts[k] && ts[k].at < minAt) minAt = ts[k].at;
+                }
+                var dF = durDiff(epObj);
+                var dAdj = dur > 0 ? Math.abs(((epObj.baseDuration || 0) - minAt) - dur) : dF;
+                var shifted = dF > 60 && dAdj <= 5;
+                var diff = shifted ? dAdj : dF;
+                if (diff > 60) return tryCand(idx + 1);
+
+                var shift = shifted ? -minAt : 0;
+                var sorted = ts.slice().sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+                var baseEnd = epObj.baseDuration ? (epObj.baseDuration + shift) : dur;
+                var prio = (dur > 0 && diff <= 5) ? 240 : 100;
+
+                var segs = [];
+                var curType = null;
+                var curStart = 0;
+                for (var m = 0; m <= sorted.length; m++) {
+                  var isEnd = (m === sorted.length);
+                  var nextType = null;
+                  if (!isEnd) {
+                    var nm = (sorted[m].type && sorted[m].type.name ? sorted[m].type.name : '').toLowerCase();
+                    if (nm.indexOf('intro') !== -1) nextType = 'intro';
+                    else if (nm.indexOf('recap') !== -1) nextType = 'recap';
+                    else if (nm.indexOf('credits') !== -1) nextType = 'credits';
+                    else if (nm.indexOf('preview') !== -1) nextType = 'preview';
+                  }
+                  if (!isEnd && nextType === curType) continue;
+                  var atTime = isEnd ? baseEnd : ((sorted[m].at || 0) + shift);
+                  if (curType && (!isEnd || curType === 'credits' || curType === 'preview')) {
+                    pushSeg(segs, curStart, atTime, curType, prio, 'AnimeSkip', 'skip');
+                  }
+                  curStart = atTime;
+                  curType = nextType;
+                }
+                return { segments: segs, signal: segs.length ? (diff <= 5 ? 0.8 : 0.4) : 0, name: 'AnimeSkip' };
+              });
+            }
+            return tryCand(0);
+          });
+        }).catch(function () { return { segments: [], signal: 0, name: 'AnimeSkip' }; });
+      },
+
+      kodik: function (meta, dur) {
+        if (!meta.imdbId || !(dur > 0)) return Promise.resolve({ segments: [], signal: 0, name: 'Kodik' });
+        var ep = meta.isMovie ? 1 : meta.episode;
+        var sn = meta.isMovie ? -1 : meta.season;
+        if (ep < 1) return Promise.resolve({ segments: [], signal: 0, name: 'Kodik' });
+
+        return ARM.resolve(meta.imdbId, sn, ep, 'myanimelist').then(function (arm) {
+          if (!arm || !arm.id) return { segments: [], signal: 0, name: 'Kodik' };
+          var ck = 'kodik_' + arm.id + (meta.isMovie ? '' : '_' + arm.episode);
+          var cached = Cache.get(ck);
+          var pStr;
+
+          if (cached !== null) {
+            pStr = Promise.resolve(cached);
+          } else {
+            var u = 'https://kodik-api.com/get-player?token=447d179e875efe44217f20d1ee2146be&shikimoriID=' + arm.id;
+            if (!meta.isMovie) u += '&episode=' + arm.episode;
+            pStr = Net.getJson(u).then(function (j) {
+              if (!j || !j.found || !j.link) return '';
+              var iframeUrl = j.link.indexOf('http') === 0 ? j.link : ('https:' + j.link);
+              if (!meta.isMovie) {
+                iframeUrl += (iframeUrl.indexOf('?') !== -1 ? '&' : '?') + 'season=1&episode=' + arm.episode;
+              }
+              return Net.getText(iframeUrl, { preferNative: true }).then(function (html) {
+                if (!html) return '';
+                var idx = html.indexOf('parseSkipButton("');
+                if (idx < 0) return '';
+                var s0 = idx + 17;
+                var s1 = html.indexOf('"', s0);
+                var val = s1 > s0 ? html.substring(s0, s1) : '';
+                Cache.set(ck, val, 24 * 3600 * 1000);
+                return val;
+              });
+            }).catch(function () { return ''; });
+          }
+
+          return pStr.then(function (skipStr) {
+            var segs = [];
+            if (skipStr) {
+              var parts = skipStr.split(',');
+              for (var i = 0; i < parts.length; i++) {
+                var dash = parts[i].indexOf('-');
+                if (dash < 0) continue;
+                var a = parseClock(parts[i].substring(0, dash));
+                var b = parseClock(parts[i].substring(dash + 1));
+                if (!isNaN(a) && !isNaN(b) && b <= dur + 5) {
+                  pushSeg(segs, a, b, a < dur / 2 ? 'intro' : 'credits', 100, 'Kodik', 'skip');
+                }
+              }
+            }
+            return { segments: segs, signal: segs.length ? 0.4 : 0, name: 'Kodik' };
+          });
+        }).catch(function () { return { segments: [], signal: 0, name: 'Kodik' }; });
+      },
+
+      bilibili: function (meta, dur, title) {
+        if (!title || meta.tmdbId == null || meta.season < 1 || meta.episode < 1) {
+          return Promise.resolve({ segments: [], signal: 0, name: 'Bilibili' });
+        }
+        var epsCk = 'bili_eps_' + meta.tmdbId + '_' + meta.season;
+        var cachedEps = Cache.get(epsCk);
+        var pEps = cachedEps !== null
+          ? Promise.resolve(cachedEps)
+          : CN.wbiKey().then(function (wbi) {
+              if (!wbi) return null;
+              var wts = Math.floor(Date.now() / 1000);
+              var cleanKw = title.replace(/[!'()*]/g, '');
+              var qs = 'keyword=' + encodeURIComponent(cleanKw) + '&wts=' + wts;
+              var url = 'https://api.bilibili.com/x/web-interface/wbi/search/all/v2?' + qs + '&w_rid=' + md5(qs + wbi);
+              return Net.getJson(url, {
+                preferNative: true,
+                headers: { 'User-Agent': CN.UA, 'Referer': 'https://www.bilibili.com/' }
+              }).then(function (j) {
+                var blocks = j && j.data && Array.isArray(j.data.result) ? j.data.result : null;
+                if (!blocks) return null;
+                var suffixes = [];
+                var epsList = [];
+                for (var i = 0; i < blocks.length; i++) {
+                  if (!blocks[i] || blocks[i].result_type !== 'media_bangumi' || !Array.isArray(blocks[i].data)) continue;
+                  var items = blocks[i].data;
+                  for (var q = 0; q < items.length; q++) {
+                    var it = items[q];
+                    if (!it || (it.media_type !== 1 && it.media_type !== 4) || !Array.isArray(it.eps)) continue;
+                    var t = String(it.title || '').replace(/<[^>]+>/g, '').trim();
+                    if (t.indexOf(title) === 0) {
+                      suffixes.push(t.substring(title.length).trim());
+                      epsList.push(it.eps);
+                    }
+                  }
+                }
+                return CN.matchSeason(suffixes, meta.tmdbId, meta.season).then(function (matched) {
+                  var map = {};
+                  if (matched) {
+                    var arr = epsList[matched[0]];
+                    var off = matched[1];
+                    for (var k = 0; k < arr.length; k++) {
+                      var epObj = arr[k];
+                      if (!epObj || epObj.id == null) continue;
+                      var n = parseInt(epObj.title, 10);
+                      if (!isNaN(n) && n - off >= 1) map[n - off] = epObj.id;
+                    }
+                  }
+                  Cache.set(epsCk, map, 24 * 3600 * 1000);
+                  return map;
+                });
+              });
+            }).catch(function () { return null; });
+
+        return pEps.then(function (map) {
+          var epId = map && map[meta.episode];
+          if (!epId) return { segments: [], signal: 0, name: 'Bilibili' };
+          var mCk = 'bili_m_' + epId;
+          var cachedM = Cache.get(mCk);
+          if (cachedM !== null) return CN.fromMarks(cachedM, dur, false, 'Bilibili');
+          return Net.getJson('https://api.bilibili.com/pgc/player/web/playurl?ep_id=' + epId, {
+            preferNative: true,
+            headers: { 'User-Agent': CN.UA, 'Referer': 'https://www.bilibili.com/' }
+          }).then(function (j) {
+            if (!j || j.code !== 0 || !j.result) return { segments: [], signal: 0, name: 'Bilibili' };
+            var res = j.result;
+            var op0 = 0, op1 = 0, ed0 = 0, ed1 = 0;
+            var clips = Array.isArray(res.clip_info_list) ? res.clip_info_list : [];
+            for (var i = 0; i < clips.length; i++) {
+              var cl = clips[i];
+              if (!cl) continue;
+              if (cl.clipType === 'CLIP_TYPE_OP') {
+                op0 = toNum(cl.start) || 0;
+                op1 = toNum(cl.end) || 0;
+              } else if (cl.clipType === 'CLIP_TYPE_ED') {
+                ed0 = toNum(cl.start) || 0;
+                ed1 = toNum(cl.end) || 0;
+              }
+            }
+            var marks = [(res.timelength || 0) / 1000, op0, op1, ed0, ed1];
+            Cache.set(mCk, marks, 24 * 3600 * 1000);
+            return CN.fromMarks(marks, dur, false, 'Bilibili');
+          });
+        }).catch(function () { return { segments: [], signal: 0, name: 'Bilibili' }; });
+      },
+
+      tencent: function (meta, dur, title, isAnim) {
+        if (!title || !isAnim || meta.tmdbId == null || meta.season < 1 || meta.episode < 1) {
+          return Promise.resolve({ segments: [], signal: 0, name: 'Tencent' });
+        }
+        var showCk = 'qq_show_' + meta.tmdbId;
+        var cachedShow = Cache.get(showCk);
+        var pShow = cachedShow !== null
+          ? Promise.resolve(cachedShow)
+          : Net.postJson(
+              'https://pbaccess.video.qq.com/trpc.videosearch.mobile_search.MultiTerminalSearch/MbSearch?vplatform=2',
+              { query: title, pagenum: 0, pagesize: 10, isneedQc: true, extraInfo: { multi_terminal_pc: '1' } },
+              { 'Referer': 'https://v.qq.com/', 'Origin': 'https://v.qq.com', 'User-Agent': CN.UA },
+              { preferNative: true }
+            ).then(function (j) {
+              var data = (j && j.ret === 0) ? j.data : null;
+              if (!data) return null;
+              var items = [];
+              if (data.normalList && Array.isArray(data.normalList.itemList)) {
+                items = items.concat(data.normalList.itemList);
+              }
+              if (Array.isArray(data.areaBoxList)) {
+                for (var b = 0; b < data.areaBoxList.length; b++) {
+                  if (data.areaBoxList[b] && Array.isArray(data.areaBoxList[b].itemList)) {
+                    items = items.concat(data.areaBoxList[b].itemList);
+                  }
+                }
+              }
+              var out = [];
+              var seenIds = {};
+              for (var i = 0; i < items.length; i++) {
+                var it = items[i];
+                if (!it || !it.doc || !it.videoInfo) continue;
+                if (it.doc.dataType !== 2 || it.videoInfo.videoType !== 3) continue;
+                if (!Array.isArray(it.videoInfo.episodeSites) || !it.videoInfo.episodeSites.length) continue;
+                var cid = String(it.doc.id || '');
+                if (!cid || seenIds[cid]) continue;
+                var t = String(it.videoInfo.title || '').replace(/<[^>]+>/g, '').trim();
+                if (t.indexOf(title) === 0) {
+                  seenIds[cid] = true;
+                  out.push([t.substring(title.length).trim(), cid]);
+                }
+              }
+              Cache.set(showCk, out, 24 * 3600 * 1000);
+              return out;
+            }).catch(function () { return null; });
+
+        return pShow.then(function (pairs) {
+          if (!pairs || !pairs.length) return { segments: [], signal: 0, name: 'Tencent' };
+          var suffixes = [];
+          for (var i = 0; i < pairs.length; i++) suffixes.push(pairs[i][0]);
+          return CN.matchSeason(suffixes, meta.tmdbId, meta.season).then(function (matched) {
+            if (!matched) return { segments: [], signal: 0, name: 'Tencent' };
+            var cid = pairs[matched[0]][1];
+            var targetEp = meta.episode + matched[1];
+            var mCk = 'qq_m_' + cid + '_' + targetEp;
+            var cachedM = Cache.get(mCk);
+            if (cachedM !== null) {
+              if (!cachedM.length || (dur > 0 && Math.abs(cachedM[0] - dur) > 60)) {
+                return { segments: [], signal: 0, name: 'Tencent' };
+              }
+              return CN.fromMarks(cachedM, dur, true, 'Tencent');
+            }
+
+            var vCk = 'qq_vids_' + cid;
+            var cachedV = Cache.get(vCk);
+            var pVids = cachedV !== null
+              ? Promise.resolve(cachedV)
+              : Net.getText(
+                  'https://union.video.qq.com/fcgi-bin/data?otype=json&tid=431&appid=20001238&appkey=6c03bbe9658448a4&idlist=' + encodeURIComponent(cid),
+                  { preferNative: true }
+                ).then(function (txt) {
+                  var j = CN.parseJsonp(txt);
+                  var vids = j && Array.isArray(j.results) && j.results[0] && j.results[0].fields &&
+                    Array.isArray(j.results[0].fields.video_ids) ? j.results[0].fields.video_ids : [];
+                  Cache.set(vCk, vids, 24 * 3600 * 1000);
+                  return vids;
+                });
+
+            return pVids.then(function (vids) {
+              if (!vids || !vids.length) return { segments: [], signal: 0, name: 'Tencent' };
+              var startIdx = Math.max(0, Math.min(Math.max(0, vids.length - 30), targetEp - 10));
+              var batch = vids.slice(startIdx, startIdx + 30);
+              if (!batch.length) return { segments: [], signal: 0, name: 'Tencent' };
+
+              return Net.getText(
+                'https://union.video.qq.com/fcgi-bin/data?otype=json&tid=682&appid=20001238&appkey=6c03bbe9658448a4&idlist=' + encodeURIComponent(batch.join(',')),
+                { preferNative: true }
+              ).then(function (txt) {
+                var j = CN.parseJsonp(txt);
+                var list = j && Array.isArray(j.results) ? j.results : [];
+                var found = null;
+                for (var r = 0; r < list.length; r++) {
+                  var f = list[r] && list[r].fields;
+                  if (!f) continue;
+                  if (Array.isArray(f.category_map) && f.category_map.length && !has(f.category_map, '\u6b63\u7247')) continue;
+                  var epNum = parseInt(f.episode, 10);
+                  if (epNum === targetEp) {
+                    var d = toNum(f.duration) || 0;
+                    var head = Math.max(0, toNum(f.head_time) || 0);
+                    var tail = Math.max(0, toNum(f.tail_time) || 0);
+                    found = [d, 0, head, (tail > 0 && tail < d) ? (d - tail) : 0, (tail > 0 && tail < d) ? d : 0];
+                    break;
+                  }
+                }
+                Cache.set(mCk, found || [], 24 * 3600 * 1000);
+                if (!found || (dur > 0 && Math.abs(found[0] - dur) > 60)) {
+                  return { segments: [], signal: 0, name: 'Tencent' };
+                }
+                return CN.fromMarks(found, dur, true, 'Tencent');
+              });
+            });
+          });
+        }).catch(function () { return { segments: [], signal: 0, name: 'Tencent' }; });
+      },
+
+      iqiyi: function (meta, dur, title) {
+        if (!title || meta.tmdbId == null || meta.season < 1 || meta.episode < 1) {
+          return Promise.resolve({ segments: [], signal: 0, name: 'iQIYI' });
+        }
+        var showCk = 'iqiyi_show_' + meta.tmdbId + '_' + meta.season;
+        var cachedShow = Cache.get(showCk);
+        var pShow = cachedShow !== null
+          ? Promise.resolve(cachedShow)
+          : Net.getJson(
+              'https://mesh.if.iqiyi.com/portal/lw/search/homePageV3?key=' + encodeURIComponent(title) +
+              '&current_page=1&mode=1&source=input&pcode=pcw_search&version=13.034.21571',
+              { preferNative: true }
+            ).then(function (j) {
+              var tpls = j && j.data && Array.isArray(j.data.templates) ? j.data.templates : null;
+              if (!tpls) return null;
+              var suffixes = [];
+              var aids = [];
+              for (var i = 0; i < tpls.length; i++) {
+                var a = tpls[i] && tpls[i].albumInfo;
+                if (!a || a.siteId !== 'iqiyi') continue;
+                if (String(a.channel || '').indexOf('\u52a8\u6f2b') !== 0) continue;
+                var t = String(a.title || '').trim();
+                if (t.indexOf(title) === 0 && a.qipuId != null) {
+                  suffixes.push(t.substring(title.length).trim());
+                  aids.push(a.qipuId);
+                }
+              }
+              return CN.matchSeason(suffixes, meta.tmdbId, meta.season).then(function (matched) {
+                var res = matched ? [aids[matched[0]], matched[1]] : [];
+                Cache.set(showCk, res, 24 * 3600 * 1000);
+                return res;
+              });
+            }).catch(function () { return null; });
+
+        return pShow.then(function (pair) {
+          if (!pair || pair.length < 2) return { segments: [], signal: 0, name: 'iQIYI' };
+          var aid = pair[0];
+          var targetEp = meta.episode + pair[1];
+          var mCk = 'iqiyi_m_' + aid + '_' + targetEp;
+          var cachedM = Cache.get(mCk);
+          if (cachedM !== null) return CN.fromMarks(cachedM, dur, false, 'iQIYI');
+
+          return Net.getJson(
+            'https://pcw-api.iqiyi.com/albums/album/avlistinfo?aid=' + encodeURIComponent(aid) +
+            '&page=' + targetEp + '&size=1',
+            { preferNative: true }
+          ).then(function (j) {
+            var list = j && j.data && Array.isArray(j.data.epsodelist) ? j.data.epsodelist : null;
+            var epObj = list && list[0];
+            if (!epObj || epObj.order !== targetEp || !epObj.tvId) {
+              Cache.set(mCk, [], 24 * 3600 * 1000);
+              return { segments: [], signal: 0, name: 'iQIYI' };
+            }
+            var dN = parseClock(epObj.duration);
+            if (isNaN(dN)) dN = 0;
+            return Net.getJson('https://pcw-api.iqiyi.com/video/video/baseinfo/' + encodeURIComponent(epObj.tvId), {
+              preferNative: true
+            }).then(function (j2) {
+              var d2 = j2 && j2.data;
+              if (!d2) return { segments: [], signal: 0, name: 'iQIYI' };
+              var st = Math.max(0, toNum(d2.startTime) || 0);
+              var en = Math.max(0, toNum(d2.endTime) || 0);
+              var marks = [dN, 0, st, en, en > 0 ? dN : 0];
+              Cache.set(mCk, marks, 24 * 3600 * 1000);
+              return CN.fromMarks(marks, dur, false, 'iQIYI');
+            });
+          });
+        }).catch(function () { return { segments: [], signal: 0, name: 'iQIYI' }; });
+      },
+
+      fetchAll: function (meta, dur, onPartial) {
+        var self = this;
+        var durRound = dur > 0 ? Math.round(dur) : -1;
+        var cacheKey = 'all_' + (meta.imdbId || '') + '|' + (meta.tmdbId != null ? meta.tmdbId : '') +
+          '|' + (meta.isMovie ? 'm' : ('s' + meta.season + 'e' + meta.episode)) + '|' + durRound;
+
+        var cached = Cache.get(cacheKey);
+        if (cached !== null) {
+          log('базы: из кэша, сегментов:', cached.length);
+          return Promise.resolve(cached);
+        }
+
+        var pMeta = Promise.resolve(meta);
+        if (!meta.imdbId && meta.tmdbId != null) {
+          pMeta = TMDB.getImdbId(meta.tmdbId, meta.isMovie).then(function (imdb) {
+            if (imdb) {
+              meta.imdbId = imdb;
+              log('TMDB -> IMDb:', imdb);
+            }
+            return meta;
+          });
+        } else if (meta.imdbId && meta.tmdbId == null) {
+          pMeta = TMDB.getTmdbId(meta.imdbId, meta.isMovie).then(function (tmdb) {
+            if (tmdb != null) {
+              meta.tmdbId = tmdb;
+              log('IMDb -> TMDB:', tmdb);
+            }
+            return meta;
+          });
+        }
+
+        return pMeta.then(function (m) {
+          var canSeries = m.season != null && m.episode != null;
+          if (!(m.isMovie || canSeries)) return [];
+
+          var tasks = [];
+          if (m.tmdbId != null || m.imdbId) tasks.push(self.theintrodb(m));
+          if (m.imdbId) {
+            tasks.push(self.introdb(m));
+            tasks.push(self.skipdb(m, dur));
+            tasks.push(self.aniskip(m, dur));
+            tasks.push(self.animeskip(m, dur));
+            if (dur > 0) tasks.push(self.kodik(m, dur));
+          }
+          if (!m.isMovie && m.tmdbId != null && m.season >= 1 && m.episode >= 1) {
+            var pCn = CN.originInfo(m.tmdbId);
+            tasks.push(pCn.then(function (cn) {
+              return cn ? self.bilibili(m, dur, cn.title) : { segments: [], signal: 0, name: 'Bilibili' };
+            }));
+            tasks.push(pCn.then(function (cn) {
+              return (cn && cn.isAnim) ? self.tencent(m, dur, cn.title, true) : { segments: [], signal: 0, name: 'Tencent' };
+            }));
+            tasks.push(pCn.then(function (cn) {
+              return cn ? self.iqiyi(m, dur, cn.title) : { segments: [], signal: 0, name: 'iQIYI' };
+            }));
+          }
+
+          if (!tasks.length) return [];
+
+          return new Promise(function (resolve) {
+            var results = new Array(tasks.length);
+            var finished = 0;
+            var settled = false;
+
+            function finish() {
+              if (settled) return;
+              settled = true;
+              clearTimeout(cutoff);
+              var picked = Consensus.pick(results);
+              Cache.set(cacheKey, picked, picked.length ? Cache.ttlHit : Cache.ttlMiss);
+              resolve(picked);
+            }
+
+            var cutoff = setTimeout(finish, 8000);
+
+            for (var i = 0; i < tasks.length; i++) {
+              (function (idx) {
+                tasks[idx].then(function (res) {
+                  results[idx] = res;
+                  if (res && res.segments && res.segments.length) {
+                    log('база ' + res.name + ':', res.segments.length, 'сегм.');
+                  }
+                  finished++;
+                  if (!settled && finished < tasks.length && typeof onPartial === 'function') {
+                    var partial = Consensus.pick(results);
+                    if (partial.length) onPartial(partial);
+                  }
+                  if (finished >= tasks.length) finish();
+                }, function () {
+                  finished++;
+                  if (finished >= tasks.length) finish();
+                });
+              })(i);
+            }
+          });
         });
       }
     };
 
-    /* ---------- субтитры ---------- */
+    var Consensus = {
+      pick: function (sourceResults) {
+        var byType = {};
+        for (var i = 0; i < sourceResults.length; i++) {
+          var sr = sourceResults[i];
+          if (!sr || !sr.segments || !sr.segments.length) continue;
+          for (var j = 0; j < sr.segments.length; j++) {
+            var seg = sr.segments[j];
+            if (!byType[seg.type]) byType[seg.type] = [];
+            byType[seg.type].push({ seg: seg, signal: sr.signal || 0, srcIdx: i });
+          }
+        }
+
+        var chosen = [];
+        for (var t in byType) {
+          if (!Object.prototype.hasOwnProperty.call(byType, t)) continue;
+          var list = byType[t];
+          if (!list.length) continue;
+
+          list.sort(function (a, b) { return a.seg.start - b.seg.start; });
+
+          var clusters = [];
+          var k = 0;
+          while (k < list.length) {
+            var anchor = list[k].seg.start;
+            var group = [];
+            while (k < list.length && list[k].seg.start - anchor <= 30) {
+              group.push(list[k]);
+              k++;
+            }
+
+            var maxLen = 0;
+            for (var g = 0; g < group.length; g++) {
+              var s = group[g].seg;
+              if (s.end < OPEN_END) maxLen = Math.max(maxLen, s.end - s.start);
+            }
+
+            var allVoters = {};
+            var validVoters = {};
+            var best = null;
+
+            for (var g2 = 0; g2 < group.length; g2++) {
+              var cand = group[g2];
+              allVoters[cand.srcIdx] = true;
+              if (cand.seg.end - cand.seg.start >= 0.25 * maxLen) {
+                validVoters[cand.srcIdx] = true;
+                if (!best ||
+                  cand.seg.priority > best.seg.priority ||
+                  (cand.seg.priority === best.seg.priority && cand.signal > best.signal)) {
+                  best = cand;
+                }
+              }
+            }
+
+            if (best) {
+              clusters.push({
+                best: best,
+                totalVoters: Object.keys(allVoters).length,
+                validVoters: Object.keys(validVoters).length
+              });
+            }
+          }
+
+          if (!clusters.length) continue;
+
+          var winIdx = 0;
+          for (var c = 1; c < clusters.length; c++) {
+            var A = clusters[c], B = clusters[winIdx];
+            if (A.totalVoters > B.totalVoters ||
+              (A.totalVoters === B.totalVoters && A.best.seg.priority > B.best.seg.priority) ||
+              (A.totalVoters === B.totalVoters && A.best.seg.priority === B.best.seg.priority && A.best.signal > B.best.signal)) {
+              winIdx = c;
+            }
+          }
+
+          var winPrio = clusters[winIdx].best.seg.priority;
+          var finIdx = -1;
+          for (var c2 = 0; c2 < clusters.length; c2++) {
+            if (clusters[c2].best.seg.priority !== winPrio) continue;
+            if (finIdx < 0) { finIdx = c2; continue; }
+            var X = clusters[c2], Y = clusters[finIdx];
+            if (X.validVoters > Y.validVoters ||
+              (X.validVoters === Y.validVoters && X.totalVoters > Y.totalVoters) ||
+              (X.validVoters === Y.validVoters && X.totalVoters === Y.totalVoters && X.best.signal > Y.best.signal)) {
+              finIdx = c2;
+            }
+          }
+
+          var winner = clusters[finIdx];
+          var ws = winner.best.seg;
+          chosen.push({
+            start: ws.start,
+            end: ws.end,
+            type: ws.type,
+            category: ws.category,
+            priority: ws.priority,
+            source: ws.source + (winner.totalVoters >= 2 ? (' +' + (winner.totalVoters - 1)) : ''),
+            agreed: winner.totalVoters >= 2,
+            skipped: false,
+            isEnding: false,
+            reachesEnd: false
+          });
+        }
+
+        chosen.sort(function (a, b) { return a.start - b.start; });
+        return chosen;
+      }
+    };
+
+    var Chapters = {
+      RE_SUFFIX: /(\s+[-–—]\s.*|\s*[:(\[|/].*)$/,
+      RE_OP: /^(nc)?op\s*\d*$/,
+      RE_ED: /^(nc)?ed\s*\d*$/,
+      RE_TAIL_NUM: /\s+\d+$/,
+
+      DICT_INTRO: [
+        'intro', 'opening', 'opening credits', 'opening titles', 'opening theme',
+        'opening song', 'theme song', 'title sequence',
+        'вступление', 'заставка', 'интро', 'опенинг', 'начальные титры',
+        'вступ', 'інтро', 'опенінг', 'початкові титри'
+      ],
+      DICT_RECAP: [
+        'recap', 'previously', 'previously on',
+        'ранее', 'ранее в сериале', 'в предыдущих сериях', 'в предыдущей серии', 'краткое содержание',
+        'раніше', 'раніше в серіалі', 'у попередніх серіях', 'у попередній серії'
+      ],
+      DICT_CREDITS: [
+        'credits', 'end credits', 'ending credits', 'closing credits',
+        'ending', 'ending theme', 'ending song', 'outro',
+        'титры', 'финальные титры', 'конечные титры', 'эндинг',
+        'титри', 'фінальні титри', 'кінцеві титри', 'ендінг'
+      ],
+      DICT_PREVIEW: [
+        'preview', 'next episode', 'next episode preview', 'next time',
+        'анонс', 'анонс следующей серии', 'в следующей серии', 'превью',
+        'анонс наступної серії', 'у наступній серії'
+      ],
+
+      classify: function (title) {
+        if (!title) return null;
+        var s = String(title).trim().toLowerCase().replace(/\u0451/g, '\u0435');
+        s = s.replace(this.RE_SUFFIX, '')
+          .replace(/[_.-]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (this.RE_OP.test(s)) return 'intro';
+        if (this.RE_ED.test(s)) return 'credits';
+        s = s.replace(this.RE_TAIL_NUM, '');
+        if (has(this.DICT_INTRO, s)) return 'intro';
+        if (has(this.DICT_RECAP, s)) return 'recap';
+        if (has(this.DICT_CREDITS, s)) return 'credits';
+        if (has(this.DICT_PREVIEW, s)) return 'preview';
+        return null;
+      },
+
+      extract: function (video) {
+        var result = { segments: [], boundaries: [] };
+        if (!video || !video.textTracks) return result;
+
+        try {
+          for (var i = 0; i < video.textTracks.length; i++) {
+            var tr = video.textTracks[i];
+            if (!tr || tr.kind !== 'chapters') continue;
+            if (tr.mode === 'disabled') {
+              try { tr.mode = 'hidden'; } catch (e) {}
+            }
+            if (!tr.cues || !tr.cues.length) continue;
+
+            for (var j = 0; j < tr.cues.length; j++) {
+              var c = tr.cues[j];
+              if (!c || c.startTime == null) continue;
+              result.boundaries.push(c.startTime);
+              if (c.endTime != null && c.endTime > c.startTime) {
+                result.boundaries.push(c.endTime);
+              }
+              var type = this.classify(c.text);
+              if (type) {
+                var endT = (c.endTime != null && c.endTime > c.startTime)
+                  ? c.endTime
+                  : (j + 1 < tr.cues.length ? tr.cues[j + 1].startTime : OPEN_END);
+                pushSeg(result.segments, c.startTime, endT, type, 300, 'Chapters', 'skip');
+              }
+            }
+            if (result.boundaries.length) break;
+          }
+        } catch (e) { log('Chapters.extract:', e); }
+
+        return result;
+      }
+    };
+
+    var PayloadSegs = {
+      parse: function (raw, actualDur) {
+        if (!raw) return [];
+        var data = raw;
+        if (typeof data === 'string') {
+          try { data = JSON.parse(data); } catch (e) { return []; }
+        }
+        var out = [];
+
+        if (Array.isArray(data)) {
+          for (var i = 0; i < data.length; i++) {
+            var it = data[i];
+            if (!it) continue;
+            var t = String(it.type || 'intro').toLowerCase();
+            if (t === 'post-credits' || t === 'post_credits') continue;
+            var mapped = t === 'ad' ? 'ad'
+              : (t === 'outro' || t === 'credits' || t === 'ending' ? 'credits'
+              : (t === 'recap' ? 'recap' : (t === 'preview' ? 'preview' : 'intro')));
+            pushSeg(out, it.start, it.end, mapped, 280, 'Lampac', mapped === 'ad' ? 'ad' : 'skip');
+          }
+          return out;
+        }
+
+        if (typeof data === 'object') {
+          var scale = 1;
+          var refDur = data.duration_ms ? (Number(data.duration_ms) / 1000) : 0;
+          if (refDur > 60 && actualDur > 60) {
+            var ratio = actualDur / refDur;
+            if (ratio > 0.8 && ratio < 1.25) scale = ratio;
+          }
+
+          if (Array.isArray(data.skip)) {
+            for (var s = 0; s < data.skip.length; s++) {
+              var sk = data.skip[s];
+              if (!sk) continue;
+              var st = sk.type ? String(sk.type).toLowerCase() : 'unknown';
+              if (st === 'outro' || st === 'ending') st = 'credits';
+              pushSeg(out, sk.start * scale, sk.end * scale, st, 280, 'Lampac', 'skip');
+            }
+          }
+          if (Array.isArray(data.ad)) {
+            for (var a = 0; a < data.ad.length; a++) {
+              var ad = data.ad[a];
+              if (!ad) continue;
+              pushSeg(out, ad.start * scale, ad.end * scale, 'ad', 300, 'Lampac', 'ad');
+            }
+          }
+        }
+        return out;
+      }
+    };
+
+    var Pipeline = {
+      snap: function (t, boundaries) {
+        var best = t;
+        var bestDiff = 3.0;
+        for (var i = 0; i < boundaries.length; i++) {
+          var diff = Math.abs(boundaries[i] - t);
+          if (diff <= bestDiff) {
+            bestDiff = diff;
+            best = boundaries[i];
+          }
+        }
+        return best;
+      },
+
+      build: function (baseSegs, chapterData, dur, skippedHistory) {
+        var list = (baseSegs || []).slice();
+        var chSegs = (chapterData && chapterData.segments) ? chapterData.segments : [];
+        var bounds = (chapterData && chapterData.boundaries) ? chapterData.boundaries : [];
+
+        if (bounds.length) {
+          var snapped = [];
+          for (var i = 0; i < list.length; i++) {
+            var s = list[i];
+            var a = this.snap(s.start, bounds);
+            var b = s.end < OPEN_END ? this.snap(s.end, bounds) : s.end;
+            if (b > a) {
+              snapped.push({
+                start: a, end: b, type: s.type, category: s.category,
+                priority: s.priority, source: s.source, agreed: s.agreed,
+                skipped: s.skipped, isEnding: false, reachesEnd: false
+              });
+            } else {
+              snapped.push(s);
+            }
+          }
+          list = snapped;
+        }
+
+        if (chSegs.length) {
+          var chTypes = {};
+          for (var c = 0; c < chSegs.length; c++) chTypes[chSegs[c].type] = true;
+
+          var filtered = [];
+          for (var j = 0; j < list.length; j++) {
+            var seg = list[j];
+            if (seg.category === 'ad') { filtered.push(seg); continue; }
+            var overlaps = false;
+            for (var c2 = 0; c2 < chSegs.length; c2++) {
+              if (seg.start < chSegs[c2].end && chSegs[c2].start < seg.end) { overlaps = true; break; }
+            }
+            var effType = seg.type;
+            if (effType === 'unknown' && dur > 0) {
+              effType = seg.end >= dur * 0.75 ? 'credits' : 'intro';
+            }
+            if (!overlaps && !chTypes[effType]) filtered.push(seg);
+          }
+          list = filtered.concat(chSegs);
+        }
+
+        var out = [];
+        var hasDur = dur > 0 && !isNaN(dur) && isFinite(dur);
+        var maxSegLen = hasDur ? (dur / 3) : 1800;
+
+        for (var k = 0; k < list.length; k++) {
+          var item = list[k];
+          var st = Math.max(0, item.start);
+          var en = hasDur ? Math.min(item.end, dur) : item.end;
+          if (isNaN(st) || isNaN(en) || en <= st) continue;
+          if (!hasDur && en >= 86400) continue;
+          if (en - st < 3) continue;
+          if (hasDur && (en - st > maxSegLen)) continue;
+
+          var effT = item.type;
+          if (effT === 'unknown' && hasDur) {
+            effT = en >= dur * 0.75 ? 'credits' : 'intro';
+          }
+
+          var isEnding = hasDur && item.category === 'skip' && (effT === 'credits' || en >= dur * 0.75);
+          var reachesEnd = hasDur && en >= dur - 1.5;
+
+          var alreadySkipped = !!item.skipped;
+          if (!alreadySkipped && skippedHistory && skippedHistory.length) {
+            for (var h = 0; h < skippedHistory.length; h++) {
+              var sh = skippedHistory[h];
+              if (sh.type === effT && Math.abs(sh.start - st) <= 30) {
+                alreadySkipped = true;
+                break;
+              }
+            }
+          }
+
+          out.push({
+            start: st,
+            end: en,
+            type: effT,
+            category: item.category || 'skip',
+            priority: item.priority || 100,
+            source: item.source || '',
+            agreed: !!item.agreed,
+            skipped: alreadySkipped,
+            isEnding: isEnding,
+            reachesEnd: reachesEnd
+          });
+        }
+
+        out.sort(function (a, b) { return a.start - b.start; });
+        return out;
+      }
+    };
 
     var Subs = {
-      find: function (video, extra, cb) {
+      find: function (video, extraUrls, cb) {
         var self = this;
         var urls = [];
-        var lists = [];
-
-        if (extra && extra.length) lists.push(extra);
-        if (video) {
-          if (video.customSubs) lists.push(video.customSubs);
-          if (video.subtitles) lists.push(video.subtitles);
-          if (video.subtitle) lists.push(video.subtitle);
-        }
-        try {
-          if (window.Lampa && Lampa.Player && typeof Lampa.Player.video === 'function') {
-            var pv = Lampa.Player.video();
-            if (pv && typeof pv === 'object' && !pv.nodeType) {
-              if (pv.subtitles) lists.push(pv.subtitles);
-              if (pv.customSubs) lists.push(pv.customSubs);
-              if (pv.subtitle) lists.push(pv.subtitle);
-            }
+        if (extraUrls && extraUrls.length) {
+          for (var e = 0; e < extraUrls.length; e++) {
+            if (extraUrls[e] && extraUrls[e].url) urls.push(extraUrls[e].url);
           }
-        } catch (e) {}
-
-        try {
-          if (video && video.querySelectorAll) {
-            var trs = video.querySelectorAll('track');
-            for (var i = 0; i < trs.length; i++) {
-              var s0 = trs[i].getAttribute('src');
-              if (s0) urls.push(s0);
-            }
-          }
-        } catch (e) {}
-
-        for (var L = 0; L < lists.length; L++) {
-          var a = lists[L]; if (!a) continue;
-          if (!Array.isArray(a)) a = [a];
-          for (var j = 0; j < a.length; j++) if (a[j] && a[j].url) urls.push(a[j].url);
         }
-
         try {
           if (video && video.textTracks) {
             for (var t = 0; t < video.textTracks.length; t++) {
               var tt = video.textTracks[t];
+              if (tt.kind === 'chapters') continue;
               if (tt.cues && tt.cues.length > 4) {
                 var cues = self.fromCues(tt.cues);
-                if (cues) { log('субтитры: из дорожки плеера, реплик:', cues.length); cb(cues); return; }
+                if (cues) { cb(cues); return; }
               }
-              try { tt.mode = 'hidden'; } catch (e) {}
             }
           }
-        } catch (e) {}
+        } catch (err) {}
 
-        function tryUrl(idx) {
+        function tryNext(idx) {
           if (idx >= urls.length) { cb(null); return; }
-          self.load(urls[idx], function (txt) {
+          Net.getText(urls[idx]).then(function (txt) {
             var cues = txt ? self.parse(txt) : null;
-            if (cues) cb(cues);
-            else tryUrl(idx + 1);
-          });
+            if (cues) cb(cues); else tryNext(idx + 1);
+          }).catch(function () { tryNext(idx + 1); });
         }
-        if (urls.length) { tryUrl(0); return; }
-        cb(null);
-      },
-
-      load: function (url, cb) {
-        try {
-          var x = new XMLHttpRequest();
-          x.open('GET', url, true);
-          x.timeout = 12000;
-          x.onload = function () { cb(x.status >= 200 && x.status < 300 ? x.responseText : null); };
-          x.onerror = function () { cb(null); };
-          x.ontimeout = function () { cb(null); };
-          x.send();
-        } catch (e) { cb(null); }
+        if (urls.length) tryNext(0); else cb(null);
       },
 
       fromCues: function (cl) {
@@ -425,7 +1936,7 @@
             out.push({ start: c.startTime, end: c.endTime, text: c.text != null ? String(c.text) : '' });
           }
         }
-        return out.length ? out : null;
+        return out.length >= 5 ? out : null;
       },
 
       time: function (s) {
@@ -437,8 +1948,7 @@
 
       parse: function (txt) {
         try {
-          txt = String(txt).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-          var blocks = txt.split(/\n\n+/);
+          var blocks = String(txt).replace(/\r\n/g, '\n').replace(/\r/g, '\n').split(/\n\n+/);
           var cues = [];
           var re = /(?:\d{1,2}:)?\d{1,2}:\d{2}[.,]\d{1,3}\s*-->\s*(?:\d{1,2}:)?\d{1,2}:\d{2}[.,]\d{1,3}/;
           for (var i = 0; i < blocks.length; i++) {
@@ -454,79 +1964,8 @@
               }
             }
           }
-          log('субтитры: файл загружен, реплик:', cues.length);
           return cues.length >= 5 ? cues : null;
-        } catch (e) { log('Subs.parse:', e); return null; }
-      },
-
-      analyze: function (cues, dur, isMovie) {
-        if (!cues || cues.length < 4) return [];
-        cues.sort(function (a, b) { return a.start - b.start; });
-        var segs = [];
-        var kw = this.kw(cues, dur);
-
-        var intro = null, best = 0, maxGap = isMovie ? 210 : 150;
-        if (cues[0].start >= 15 && cues[0].start <= maxGap) {
-          best = cues[0].start;
-          intro = { start: 0, end: cues[0].start, confidence: 'medium' };
-        }
-        var lim = isMovie ? Math.min(360, Math.max(60, (dur || 0) * 0.2)) : 360;
-        for (var i = 0; i < cues.length - 1; i++) {
-          if (cues[i].end > lim) break;
-          var g = cues[i + 1].start - cues[i].end;
-          if (g >= 15 && g <= maxGap && g > best) {
-            best = g;
-            intro = { start: cues[i].end, end: cues[i + 1].start, confidence: 'medium' };
-          }
-        }
-
-        var mus = this.music(cues);
-
-        if (intro && kw.intro != null && kw.intro >= intro.start - 5 && kw.intro <= intro.end + 5) intro.confidence = 'high';
-        if (mus && intro && mus.start <= intro.end + 10 && mus.end >= intro.start - 10) {
-          intro = { start: Math.min(intro.start, mus.start), end: Math.max(intro.end, mus.end), confidence: 'high' };
-          mus = null;
-        }
-        if (isMovie && intro && intro.confidence !== 'high') intro = null;
-
-        if (intro) segs.push({ type: 'intro', start: rnd(intro.start), end: rnd(intro.end), confidence: intro.confidence, source: 'subs' });
-        else if (mus && (!isMovie || mus.start <= 240)) {
-          segs.push({ type: 'intro', start: rnd(mus.start), end: rnd(mus.end), confidence: 'medium', source: 'subs' });
-        }
-
-        if (kw.recap != null && kw.recap >= 15 && kw.recap <= 240) {
-          var z = false;
-          for (var q = 0; q < segs.length; q++) if (segs[q].type === 'intro' && segs[q].start <= 1) { z = true; break; }
-          if (!z) segs.push({ type: 'recap', start: 0, end: rnd(kw.recap), confidence: 'high', source: 'subs' });
-        }
-
-        var cr = this.credits(cues, dur, isMovie, kw);
-        if (cr) segs.push(cr);
-
-        segs.sort(function (a, b) { return a.start - b.start; });
-        return segs;
-      },
-
-      kw: function (cues, dur) {
-        var r = { recap: null, intro: null, credits: null };
-        for (var i = 0; i < cues.length; i++) {
-          var c = cues[i];
-          var clean = c.text || '';
-          var txt = ' ' + clean.toLowerCase() + ' ';
-          if (r.intro == null && c.start < 300 && this.match(txt, KW.intro)) r.intro = c.start;
-          if (r.recap == null && c.start < 60 && clean.length < 150 && this.match(txt, KW.recap)) {
-            var e = c.end, j = i;
-            while (j + 1 < cues.length && cues[j + 1].start - cues[j].end < 8 && cues[j + 1].start - c.start < 240) {
-              j++; e = cues[j].end;
-            }
-            r.recap = e;
-          }
-          if (r.credits == null && dur && c.start > dur * 0.7 && clean.length < 60 && this.match(txt, KW.credits)) {
-            r.credits = c.start;
-          }
-          if (r.intro != null && r.recap != null && r.credits != null) break;
-        }
-        return r;
+        } catch (e) { return null; }
       },
 
       match: function (txt, list) {
@@ -534,209 +1973,106 @@
         return false;
       },
 
-      music: function (cues) {
-        var runs = [], cur = null;
+      analyze: function (cues, dur, isMovie) {
+        if (!cues || cues.length < 5) return [];
+        cues.sort(function (a, b) { return a.start - b.start; });
+        var segs = [];
+
+        var kw = { recap: null, intro: null, credits: null };
         for (var i = 0; i < cues.length; i++) {
-          var c = cues[i];
-          if (c.start >= 300) break;
-          if (/[\u266A\u266B]/.test(c.text || '')) {
-            if (cur && c.start - cur.end < 3) { cur.end = Math.max(cur.end, c.end); cur.n++; }
-            else { if (cur) runs.push(cur); cur = { start: c.start, end: c.end, n: 1 }; }
-          } else if (cur && c.start - cur.end >= 3) { runs.push(cur); cur = null; }
-        }
-        if (cur) runs.push(cur);
-        for (var q = 0; q < runs.length; q++) {
-          var r = runs[q];
-          if (r.n >= 3 && r.end - r.start >= 15 && r.end - r.start <= 180 && r.start < 240) {
-            return { start: r.start, end: r.end };
+          var c = cues[i], txt = ' ' + (c.text || '').toLowerCase() + ' ';
+          if (kw.intro == null && c.start < 300 && this.match(txt, SUB_KW.intro)) kw.intro = c.start;
+          if (kw.recap == null && c.start < 60 && (c.text || '').length < 150 && this.match(txt, SUB_KW.recap)) {
+            var e = c.end, j = i;
+            while (j + 1 < cues.length && cues[j + 1].start - cues[j].end < 8 && cues[j + 1].start - c.start < 240) {
+              j++; e = cues[j].end;
+            }
+            kw.recap = e;
+          }
+          if (kw.credits == null && dur && c.start > dur * 0.7 && (c.text || '').length < 60 && this.match(txt, SUB_KW.credits)) {
+            kw.credits = c.start;
           }
         }
-        return null;
-      },
 
-      credits: function (cues, dur, isMovie, kw) {
-        if (!dur) return null;
-        var last = cues[cues.length - 1];
-
-        if (isMovie) {
-          var w = dur * 0.9;
-          if (kw.credits != null && kw.credits >= w - 30) {
-            return { type: 'credits', start: rnd(kw.credits), end: rnd(dur), confidence: 'high', source: 'subs' };
-          }
-          if (last.end >= w && dur - last.end >= 20 && dur - last.end <= 900) {
-            return { type: 'credits', start: rnd(last.end), end: rnd(dur), confidence: 'medium', source: 'subs' };
-          }
-          return null;
+        var intro = null, best = 0, maxGap = isMovie ? 210 : 150;
+        if (cues[0].start >= 15 && cues[0].start <= maxGap) {
+          best = cues[0].start;
+          intro = { start: 1, end: cues[0].start, high: false };
         }
-
-        var cr = null, best = 0, high = false;
+        var lim = isMovie ? Math.min(360, Math.max(60, (dur || 0) * 0.2)) : 360;
+        for (var q = 0; q < cues.length - 1; q++) {
+          if (cues[q].end > lim) break;
+          var g = cues[q + 1].start - cues[q].end;
+          if (g >= 15 && g <= maxGap && g > best) {
+            best = g;
+            intro = { start: cues[q].end, end: cues[q + 1].start, high: false };
+          }
+        }
+        if (intro && kw.intro != null && kw.intro >= intro.start - 5 && kw.intro <= intro.end + 5) intro.high = true;
+        if (intro && (!isMovie || intro.high)) {
+          pushSeg(segs, intro.start, intro.end, 'intro', 50, 'Subs', 'skip');
+        }
+        if (kw.recap != null && kw.recap >= 15 && kw.recap <= 240) {
+          pushSeg(segs, 1, kw.recap, 'recap', 50, 'Subs', 'skip');
+        }
         if (dur > 600) {
-          var tail = dur - last.end;
-          if (tail >= 30 && tail <= 600) { best = tail; cr = { start: last.end, end: dur }; }
+          var last = cues[cues.length - 1];
+          if (kw.credits != null && kw.credits > dur * 0.7) {
+            pushSeg(segs, kw.credits, dur, 'credits', 50, 'Subs', 'skip');
+          } else if (!isMovie && dur - last.end >= 30 && dur - last.end <= 420) {
+            pushSeg(segs, last.end, dur, 'credits', 50, 'Subs', 'skip');
+          }
         }
-        var ws = Math.max(0, dur - 600);
-        for (var i = 0; i < cues.length - 1; i++) {
-          if (cues[i].end < ws) continue;
-          var g = cues[i + 1].start - cues[i].end;
-          if (g >= 30 && g <= 420 && g > best) { best = g; cr = { start: cues[i].end, end: cues[i + 1].start }; }
-        }
-        if (kw.credits != null && kw.credits > dur * 0.7) {
-          if (cr && kw.credits >= cr.start && kw.credits <= cr.end) { cr.start = kw.credits; high = true; }
-          else if (!cr) { cr = { start: kw.credits, end: dur }; high = true; }
-        }
-        if (!cr) return null;
-        return { type: 'credits', start: rnd(cr.start), end: rnd(cr.end), confidence: high ? 'high' : 'medium', source: 'subs' };
+        return segs;
       }
     };
 
-    /* ---------- звук ---------- */
-
-    var AudioDet = {
-      ctx: null, an: null, srcNode: null, el: null, dead: false,
-      _iv: null, _to: null, _wait: null,
-
-      clear: function () {
-        if (this._iv) { clearInterval(this._iv); this._iv = null; }
-        if (this._to) { clearTimeout(this._to); this._to = null; }
-        if (this._wait) { clearInterval(this._wait); this._wait = null; }
-      },
-      stop: function () { this.clear(); },
-
-      detect: function (video, isMovie) {
-        var self = this;
-        self.clear();
-        return new Promise(function (resolve) {
-          var fin = false;
-          function done(r) { if (fin) return; fin = true; self.clear(); resolve(r); }
-
-          if (self.dead) return done(null);
-          try {
-            if (!window.AudioContext && !window.webkitAudioContext) { self.dead = true; return done(null); }
-            if (!self.ctx || self.ctx.state === 'closed') {
-              self.ctx = new (window.AudioContext || window.webkitAudioContext)();
-              self.an = null; self.srcNode = null; self.el = null;
-            }
-          } catch (e) { self.dead = true; return done(null); }
-
-          function connect() {
-            try {
-              if (self.el !== video || !self.an) {
-                self.srcNode = self.ctx.createMediaElementSource(video);
-                self.an = self.ctx.createAnalyser();
-                self.an.fftSize = 2048;
-                self.srcNode.connect(self.an);
-                self.an.connect(self.ctx.destination);
-                self.el = video;
-              }
-            } catch (e) {
-              self.dead = true;
-              log('звук: подключение не удалось:', e && e.message);
-              return done(null);
-            }
-            sample();
-          }
-
-          function sample() {
-            var samples = [];
-            var buf = new Uint8Array(self.an.frequencyBinCount);
-            var t0 = video.currentTime;
-
-            self._iv = setInterval(function () {
-              try {
-                if (!self.an) { done(null); return; }
-                if (video.paused) return;
-                var t = video.currentTime;
-                if (t - t0 > 360 || t > 420) {
-                  done(samples.length > 8 ? self.energy(samples, isMovie) : null);
-                  return;
-                }
-                self.an.getByteFrequencyData(buf);
-                var sum = 0;
-                for (var i = 0; i < buf.length; i++) sum += buf[i];
-                samples.push({ t: t, e: sum / buf.length });
-              } catch (e) { done(null); }
-            }, 500);
-
-            self._to = setTimeout(function () {
-              done(samples.length > 8 ? self.energy(samples, isMovie) : null);
-            }, 380000);
-          }
-
-          if (self.ctx.state === 'suspended') {
-            try { self.ctx.resume(); } catch (e) {}
-            var tries = 0;
-            self._wait = setInterval(function () {
-              tries++;
-              if (self.ctx.state === 'running') { self.clear(); connect(); }
-              else if (tries > 10) { log('звук: AudioContext не активен'); done(null); }
-            }, 300);
-          } else connect();
-        });
-      },
-
-      energy: function (samples, isMovie) {
-        if (samples.length < 20) return null;
-        var sm = [];
-        for (var i = 2; i < samples.length - 2; i++) {
-          sm.push({ t: samples[i].t, e: (samples[i - 2].e + samples[i - 1].e + samples[i].e + samples[i + 1].e + samples[i + 2].e) / 5 });
-        }
-        if (sm.length < 10) return null;
-        var es = [];
-        for (var q = 0; q < sm.length; q++) es.push(sm[q].e);
-        es.sort(function (a, b) { return a - b; });
-        var med = es[Math.floor(es.length / 2)];
-        var loud = med * 1.3, quiet = med * 0.8;
-
-        var st = null, cnt = 0;
-        for (var j = 0; j < sm.length; j++) {
-          var s = sm[j];
-          if (s.t > 360) break;
-          if (s.e > loud) { if (st == null) { st = s.t; cnt = 0; } cnt++; }
-          else if (st != null && s.e < quiet) {
-            var len = s.t - st;
-            if (len >= 15 && len <= 150 && cnt >= 10) {
-              if (isMovie && st > 300) { st = null; cnt = 0; continue; }
-              return { type: 'intro', start: st, end: s.t, confidence: 'medium', source: 'audio' };
-            }
-            st = null; cnt = 0;
-          }
-        }
-        return null;
-      }
-    };
-
-    /* ---------- кнопка ---------- */
-
-    var Button = {
-      el: null, visible: false, _iv: null, _last: 0,
-      label: null, hint: null, prog: null,
-      OK: [13, 29443, 65385],
+    var UI = {
+      el: null, undoEl: null, markersEl: null,
+      visible: false, undoVisible: false,
+      _cdIv: null, _briefTo: null, _undoTo: null, _lastPress: 0,
+      label: null, hint: null, prog: null, undoText: null,
       SKIPN: { enter: 'OK', space: 'Пробел', red: 'Красная', green: 'Зелёная', yellow: 'Жёлтая', blue: 'Синяя' },
       CANCELN: { back: 'Назад', red: 'Красную', green: 'Зелёную', yellow: 'Жёлтую', blue: 'Синюю' },
 
       css: function () {
-        if (document.getElementById('skip-intro-css')) return;
+        if (document.getElementById('skip-intro-v4-css')) return;
         var st = document.createElement('style');
-        st.id = 'skip-intro-css';
+        st.id = 'skip-intro-v4-css';
         st.textContent = [
-          '.skip-intro-button{position:absolute;right:40px;bottom:150px;display:flex;align-items:center;padding:13px 26px 13px 20px;background:rgba(10,12,16,.55);-webkit-backdrop-filter:blur(14px) saturate(160%);backdrop-filter:blur(14px) saturate(160%);border:1px solid rgba(255,255,255,.28);border-radius:10px;color:#fff;font-size:1em;font-family:inherit;font-weight:600;letter-spacing:.4px;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:99999;opacity:0;visibility:hidden;pointer-events:none;transform:translateY(14px);outline:none;overflow:hidden;box-shadow:0 8px 32px rgba(0,0,0,.45);transition:opacity .3s ease,visibility .3s ease,transform .35s cubic-bezier(.22,.8,.32,1),background .25s ease,border-color .25s ease,box-shadow .25s ease}',
-          '.skip-intro-button.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0)}',
-          '.skip-intro-button:hover,.skip-intro-button:focus{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.7);box-shadow:0 0 0 1px rgba(255,255,255,.18),0 0 26px rgba(150,170,255,.35),0 10px 36px rgba(0,0,0,.5);transform:translateY(0) scale(1.06)}',
-          '.skip-intro-button .skip-intro-icon{width:22px;height:22px;flex:0 0 22px;margin-right:12px;opacity:.95;transition:transform .25s ease}',
-          '.skip-intro-button:hover .skip-intro-icon,.skip-intro-button:focus .skip-intro-icon{transform:translateX(4px)}',
-          '.skip-intro-button .skip-intro-hint{font-size:.68em;font-weight:400;opacity:.55;margin-left:13px;padding-left:13px;border-left:1px solid rgba(255,255,255,.25);letter-spacing:.3px}',
-          '.skip-intro-button .skip-intro-progress{position:absolute;left:0;bottom:0;height:3px;width:0;background:linear-gradient(90deg,#fff,#b9c6ff);z-index:3;transition:width .12s linear;pointer-events:none}',
-          '.skip-intro-button:not(.countdown) .skip-intro-progress{display:none}'
+          '.skip-intro-btn{position:absolute;right:40px;bottom:150px;display:flex;align-items:center;padding:13px 24px 13px 18px;background:rgba(12,14,20,.68);-webkit-backdrop-filter:blur(14px) saturate(160%);backdrop-filter:blur(14px) saturate(160%);border:1px solid rgba(255,255,255,.28);border-radius:12px;color:#fff;font-size:1.02em;font-family:inherit;font-weight:600;letter-spacing:.3px;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:99999;opacity:0;visibility:hidden;pointer-events:none;transform:translateY(14px);outline:none;overflow:hidden;box-shadow:0 8px 32px rgba(0,0,0,.5);transition:opacity .28s ease,visibility .28s ease,transform .3s cubic-bezier(.22,.8,.32,1),background .2s ease,border-color .2s ease}',
+          '.skip-intro-btn.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0)}',
+          '.skip-intro-btn:hover,.skip-intro-btn:focus{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.78);transform:translateY(0) scale(1.04)}',
+          '.skip-intro-btn .si-icon{width:22px;height:22px;flex:0 0 22px;margin-right:11px}',
+          '.skip-intro-btn .si-hint{font-size:.7em;font-weight:400;opacity:.65;margin-left:12px;padding-left:12px;border-left:1px solid rgba(255,255,255,.25)}',
+          '.skip-intro-btn .si-prog{position:absolute;left:0;bottom:0;height:3px;width:0;background:linear-gradient(90deg,#7aa2ff,#ffffff);z-index:3;transition:width .1s linear;pointer-events:none}',
+          '.skip-intro-btn:not(.countdown) .si-prog{display:none}',
+          '.skip-intro-undo{position:absolute;right:40px;bottom:150px;display:flex;align-items:center;padding:10px 18px;background:rgba(20,24,34,.75);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border:1px solid rgba(255,255,255,.24);border-radius:10px;color:#fff;font-size:.92em;font-family:inherit;font-weight:500;cursor:pointer;z-index:99998;opacity:0;visibility:hidden;pointer-events:none;transform:translateY(10px);transition:opacity .25s ease,visibility .25s ease,transform .25s ease}',
+          '.skip-intro-undo.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translateY(0)}',
+          '.skip-intro-undo:hover{background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.7)}',
+          '.skip-intro-markers{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:2;border-radius:inherit;overflow:hidden}',
+          '.skip-intro-marker{position:absolute;top:0;bottom:0;background:rgba(110,168,254,.68);border-radius:2px}',
+          '.skip-intro-marker.ad{background:rgba(255,193,7,.82)}'
         ].join('\n');
         document.head.appendChild(st);
       },
 
-      attach: function () {
-        if (!this.el) return;
-        var host = document.querySelector('.player') || document.body;
-        if (this.el.parentNode !== host) host.appendChild(this.el);
+      host: function () {
+        return document.querySelector('.player') || document.body;
       },
-      keepAlive: function () { if (this.el && this.visible) this.attach(); },
+
+      attach: function () {
+        var h = this.host();
+        if (this.el && this.el.parentNode !== h) h.appendChild(this.el);
+        if (this.undoEl && this.undoEl.parentNode !== h) h.appendChild(this.undoEl);
+      },
+
+      debounce: function () {
+        var n = Date.now();
+        if (n - this._lastPress < 400) return false;
+        this._lastPress = n;
+        return true;
+      },
 
       create: function () {
         if (this.el) return;
@@ -744,92 +2080,106 @@
         this.css();
 
         var b = document.createElement('div');
-        b.className = 'skip-intro-button';
+        b.className = 'skip-intro-btn';
         b.setAttribute('tabindex', '1');
-
-        var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.setAttribute('class', 'skip-intro-icon');
-        svg.setAttribute('viewBox', '0 0 24 24');
-        svg.setAttribute('fill', 'none');
-        svg.setAttribute('stroke', 'currentColor');
-        svg.setAttribute('stroke-width', '2.2');
-        svg.setAttribute('stroke-linecap', 'round');
-        svg.setAttribute('stroke-linejoin', 'round');
-        var p1 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        p1.setAttribute('d', 'M5 5l7 7-7 7');
-        var p2 = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        p2.setAttribute('d', 'M13 5l7 7-7 7');
-        svg.appendChild(p1); svg.appendChild(p2);
-        b.appendChild(svg);
+        b.innerHTML = '<svg class="si-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l7 7-7 7"></path><path d="M13 5l7 7-7 7"></path></svg>';
 
         this.label = document.createElement('span');
-        this.label.className = 'skip-intro-label';
-        this.label.textContent = LABELS.intro;
+        this.label.className = 'si-label';
         b.appendChild(this.label);
 
         this.hint = document.createElement('span');
-        this.hint.className = 'skip-intro-hint';
+        this.hint.className = 'si-hint';
         b.appendChild(this.hint);
 
         this.prog = document.createElement('div');
-        this.prog.className = 'skip-intro-progress';
+        this.prog.className = 'si-prog';
         b.appendChild(this.prog);
 
         b._skip = function () {
-          if (!b.classList.contains('visible')) return;
-          var n = Date.now();
-          if (n - self._last < 400) return;
-          self._last = n;
+          if (!self.visible || !self.debounce()) return;
           if (typeof b._onSkip === 'function') b._onSkip();
         };
         b._cancel = function () {
-          if (!b.classList.contains('visible')) return;
+          if (!self.visible || !self.debounce()) return;
           if (typeof b._onCancel === 'function') b._onCancel();
         };
         b.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); b._skip(); });
 
-        b._kd = function (e) {
-          if (!b.classList.contains('visible')) return;
-          var c = e.code, sk = S.skipKeys(), ck = S.cancelKeys();
-          if (has(sk, c) && !has(self.OK, c)) {
-            if (e.event) { try { e.event.preventDefault(); e.event.stopPropagation(); } catch (x) {} }
-            b._skip();
-          } else if (b._withCancel && has(ck, c)) {
-            if (e.event) { try { e.event.preventDefault(); e.event.stopPropagation(); } catch (x) {} }
-            b._cancel();
-          }
+        var u = document.createElement('div');
+        u.className = 'skip-intro-undo';
+        this.undoText = document.createElement('span');
+        u.appendChild(this.undoText);
+        u._undo = function () {
+          if (!self.undoVisible || !self.debounce()) return;
+          if (typeof u._onUndo === 'function') u._onUndo();
         };
-        b._ku = function (e) {
-          if (!b.classList.contains('visible')) return;
-          if (has(self.OK, e.code)) {
-            var sk = S.skipKeys();
-            if (has(sk, 13) || has(sk, 29443) || has(sk, 65385)) b._skip();
+        u.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); u._undo(); });
+
+        function stopEv(ev) {
+          if (!ev) return;
+          try { ev.preventDefault(); } catch (x) {}
+          try { ev.stopPropagation(); } catch (x) {}
+          try { if (ev.stopImmediatePropagation) ev.stopImmediatePropagation(); } catch (x) {}
+        }
+
+        function onKey(code, ev, isUp) {
+          var sk = S.skipKeys();
+          var ck = S.cancelKeys();
+          var isOk = has(S.keyMap.enter, code);
+
+          if (self.visible) {
+            if (!isUp && has(sk, code) && !isOk) {
+              stopEv(ev);
+              b._skip();
+              return true;
+            }
+            if (isUp && isOk && has(sk, code)) {
+              stopEv(ev);
+              b._skip();
+              return true;
+            }
+            if (!isUp && b._withCancel && has(ck, code)) {
+              stopEv(ev);
+              b._cancel();
+              return true;
+            }
+          } else if (self.undoVisible && !isUp && has(ck, code)) {
+            stopEv(ev);
+            u._undo();
+            return true;
           }
-        };
+          return false;
+        }
+
         try {
           if (Lampa.Keypad && Lampa.Keypad.listener) {
-            Lampa.Keypad.listener.follow('keydown', b._kd);
-            Lampa.Keypad.listener.follow('keyup', b._ku);
+            Lampa.Keypad.listener.follow('keydown', function (e) { onKey(e.code, e.event, false); });
+            Lampa.Keypad.listener.follow('keyup', function (e) { onKey(e.code, e.event, true); });
           }
         } catch (e) {}
 
-        b._dk = function (e) {
-          if (!b.classList.contains('visible')) return;
+        document.addEventListener('keydown', function (e) {
           var tag = e.target && e.target.tagName;
           if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-          var c = e.keyCode, sk = S.skipKeys(), ck = S.cancelKeys();
-          if (has(sk, c)) { e.preventDefault(); e.stopPropagation(); b._skip(); }
-          else if (b._withCancel && has(ck, c)) { e.preventDefault(); e.stopPropagation(); b._cancel(); }
-        };
-        document.addEventListener('keydown', b._dk, true);
+          if (self.visible) {
+            if (has(S.skipKeys(), e.keyCode)) { stopEv(e); b._skip(); }
+            else if (b._withCancel && has(S.cancelKeys(), e.keyCode)) { stopEv(e); b._cancel(); }
+          } else if (self.undoVisible && has(S.cancelKeys(), e.keyCode)) {
+            stopEv(e);
+            u._undo();
+          }
+        }, true);
 
         this.el = b;
+        this.undoEl = u;
         this.attach();
       },
 
-      show: function (label, onSkip) {
+      show: function (label, brief, onSkip) {
         this.create();
-        this.stopCd();
+        this.hideUndo();
+        this.stopTimers();
         this.el._onSkip = onSkip || null;
         this.el._onCancel = null;
         this.el._withCancel = false;
@@ -837,57 +2187,120 @@
         this.label.textContent = label || LABELS.intro;
         var k = S.f('skip_intro_key_skip', 'enter');
         this.hint.textContent = 'нажмите ' + (this.SKIPN[k] || 'OK');
-        if (this.prog) this.prog.style.width = '0%';
+        this.prog.style.width = '0%';
         this.attach();
         this.visible = true;
         this.el.classList.add('visible');
+
+        if (brief) {
+          var self = this;
+          this._briefTo = setTimeout(function () { self.hide(); }, 7000);
+        }
       },
 
       showAuto: function (label, onSkip, onCancel) {
         this.create();
-        this.stopCd();
+        this.hideUndo();
+        this.stopTimers();
         this.el._onSkip = onSkip || null;
         this.el._onCancel = onCancel || null;
         this.el._withCancel = true;
         this.el.classList.add('countdown');
         this.label.textContent = label || LABELS.intro;
         var k = S.f('skip_intro_key_cancel', 'back');
-        this.hint.textContent = 'нажмите ' + (this.CANCELN[k] || 'Назад') + ' для отмены';
-        if (this.prog) this.prog.style.width = '0%';
+        this.hint.textContent = (this.CANCELN[k] || 'Назад') + ' — отмена';
+        this.prog.style.width = '0%';
         this.attach();
         this.visible = true;
         this.el.classList.add('visible');
+
         var self = this, t0 = Date.now();
-        this._iv = setInterval(function () {
+        this._cdIv = setInterval(function () {
           var p = (Date.now() - t0) / 4000;
           if (self.prog) self.prog.style.width = Math.min(100, p * 100) + '%';
           if (p >= 1) {
-            self.stopCd();
+            self.stopTimers();
             if (self.el && typeof self.el._onSkip === 'function') self.el._onSkip();
           }
         }, 50);
       },
 
-      stopCd: function () {
-        if (this._iv) { clearInterval(this._iv); this._iv = null; }
+      showUndo: function (fromSec, onUndo) {
+        if (!S.undoEnabled()) return;
+        this.create();
+        this.hide();
+        if (this._undoTo) { clearTimeout(this._undoTo); this._undoTo = null; }
+        var k = S.f('skip_intro_key_cancel', 'back');
+        this.undoText.textContent = 'Вернуться к ' + fmtTime(fromSec) + ' (' + (this.CANCELN[k] || 'Назад') + ')';
+        this.undoEl._onUndo = onUndo || null;
+        this.attach();
+        this.undoVisible = true;
+        this.undoEl.classList.add('visible');
+        var self = this;
+        this._undoTo = setTimeout(function () { self.hideUndo(); }, 8000);
+      },
+
+      hideUndo: function () {
+        if (this._undoTo) { clearTimeout(this._undoTo); this._undoTo = null; }
+        this.undoVisible = false;
+        if (this.undoEl) this.undoEl.classList.remove('visible');
+      },
+
+      stopTimers: function () {
+        if (this._cdIv) { clearInterval(this._cdIv); this._cdIv = null; }
+        if (this._briefTo) { clearTimeout(this._briefTo); this._briefTo = null; }
       },
 
       hide: function () {
-        this.stopCd();
+        this.stopTimers();
         this.visible = false;
         if (this.el) this.el.classList.remove('visible');
+      },
+
+      renderTimeline: function (segs, dur) {
+        if (this.markersEl && this.markersEl.parentNode) {
+          this.markersEl.parentNode.removeChild(this.markersEl);
+          this.markersEl = null;
+        }
+        if (!S.timeline() || !segs || !segs.length || !(dur > 0)) return;
+        this.css();
+
+        var bar = document.querySelector('.player-panel__timeline .time-line') ||
+          document.querySelector('.player-panel__timeline');
+        if (!bar) return;
+
+        var wrap = document.createElement('div');
+        wrap.className = 'skip-intro-markers';
+        for (var i = 0; i < segs.length; i++) {
+          var s = segs[i];
+          if (!S.typeOn(s.type)) continue;
+          var left = Math.max(0, Math.min(100, (s.start / dur) * 100));
+          var width = Math.max(0.4, Math.min(100 - left, ((s.end - s.start) / dur) * 100));
+          var m = document.createElement('div');
+          m.className = 'skip-intro-marker' + (s.category === 'ad' ? ' ad' : '');
+          m.style.left = left.toFixed(2) + '%';
+          m.style.width = width.toFixed(2) + '%';
+          wrap.appendChild(m);
+        }
+        try {
+          if (window.getComputedStyle && getComputedStyle(bar).position === 'static') {
+            bar.style.position = 'relative';
+          }
+        } catch (e) {}
+        bar.appendChild(wrap);
+        this.markersEl = wrap;
       }
     };
 
-    /* ---------- метаданные ---------- */
-
     var Meta = {
       resolve: function (payload) {
-        var r = { season: null, episode: null, tvId: null, tmdbId: null, imdbId: null, cardId: null, cardTv: false, tvMarks: 0, title: '', subs: [] };
+        var r = {
+          season: null, episode: null, tvId: null, tmdbId: null, imdbId: null,
+          cardId: null, cardTv: false, tvMarks: 0, title: '', subs: [], rawSegments: null
+        };
         var seen = [];
         var cands = [];
 
-        if (payload) cands.push(payload);
         try {
           if (window.Lampa && Lampa.Player) {
             var pl = typeof Lampa.Player.playlist === 'function' ? Lampa.Player.playlist() : null;
@@ -898,6 +2311,9 @@
             }
           }
         } catch (e) {}
+
+        if (payload) cands.push(payload);
+
         try {
           if (window.Lampa && Lampa.Activity && typeof Lampa.Activity.active === 'function') {
             var a = Lampa.Activity.active();
@@ -918,13 +2334,9 @@
         var isTv = hasEp || r.tvMarks > 0 || r.cardTv;
         var isMovie = !isTv;
 
-        var tmdb = null;
-        if (isTv) tmdb = r.tvId != null ? r.tvId : (r.tmdbId != null ? r.tmdbId : r.cardId);
-        else tmdb = r.tmdbId != null ? r.tmdbId : (r.cardId != null ? r.cardId : r.tvId);
-
-        var key = null;
-        if (tmdb != null) key = (isMovie ? 'm' : 't') + tmdb + (isMovie ? '' : '_' + r.season + 'x' + r.episode);
-        else if (r.imdbId) key = 'i' + r.imdbId + (isMovie ? '' : '_' + r.season + 'x' + r.episode);
+        var tmdb = isTv
+          ? (r.tvId != null ? r.tvId : (r.tmdbId != null ? r.tmdbId : r.cardId))
+          : (r.tmdbId != null ? r.tmdbId : (r.cardId != null ? r.cardId : r.tvId));
 
         var meta = {
           tmdbId: tmdb,
@@ -933,13 +2345,14 @@
           episode: isMovie ? null : r.episode,
           isMovie: isMovie,
           title: r.title || '',
-          key: key,
           trackable: !!(tmdb != null || r.imdbId),
-          subs: r.subs
+          subs: r.subs,
+          rawSegments: r.rawSegments
         };
+
         log('мета:', meta.isMovie ? 'фильм' : ('S' + meta.season + 'E' + meta.episode),
           '| tmdb:', meta.tmdbId, '| imdb:', meta.imdbId,
-          meta.trackable ? '' : '| ID НЕ НАЙДЕНЫ');
+          meta.rawSegments ? '| +segments' : '');
         return meta;
       },
 
@@ -947,29 +2360,29 @@
         if (!node || typeof node !== 'object' || depth > 4 || node.nodeType || seen.length > 300) return;
         if (seen.indexOf(node) !== -1) return;
         seen.push(node);
-        var i;
 
         if (Array.isArray(node)) {
-          for (i = 0; i < node.length && i < 30; i++) this.scan(node[i], depth + 1, r, seen);
+          for (var i = 0; i < node.length && i < 30; i++) this.scan(node[i], depth + 1, r, seen);
           return;
         }
 
-        if (r.season == null) { var s = num(node.season != null ? node.season : node.season_number); if (s != null) r.season = s; }
-        if (r.episode == null) { var ep = num(node.episode != null ? node.episode : node.episode_number); if (ep != null) r.episode = ep; }
-        if (r.tvId == null && node.tv_id != null) { var tv = num(node.tv_id); if (tv != null) r.tvId = tv; }
-        if (r.tmdbId == null && node.tmdb_id != null) { var tm = num(node.tmdb_id); if (tm != null) r.tmdbId = tm; }
-        if (r.imdbId == null && typeof node.imdb_id === 'string' && node.imdb_id) r.imdbId = node.imdb_id;
+        if (r.season == null) { var s = toInt(node.season != null ? node.season : node.season_number); if (s != null) r.season = s; }
+        if (r.episode == null) { var ep = toInt(node.episode != null ? node.episode : node.episode_number); if (ep != null) r.episode = ep; }
+        if (r.tvId == null && node.tv_id != null) { var tv = toInt(node.tv_id); if (tv != null) r.tvId = tv; }
+        if (r.tmdbId == null && node.tmdb_id != null) { var tm = toInt(node.tmdb_id); if (tm != null) r.tmdbId = tm; }
+        if (r.imdbId == null && typeof node.imdb_id === 'string' && node.imdb_id.indexOf('tt') === 0) r.imdbId = node.imdb_id;
+        if (r.rawSegments == null && node.segments) r.rawSegments = node.segments;
 
-        if (node.number_of_seasons != null && num(node.number_of_seasons) > 0) r.tvMarks++;
+        if (node.number_of_seasons != null && toInt(node.number_of_seasons) > 0) r.tvMarks++;
         if (node.first_air_date || node.original_name || node.last_episode_to_air || node.next_episode_to_air) r.tvMarks++;
         if (node.seasons && Array.isArray(node.seasons) && node.seasons.length) r.tvMarks++;
 
-        var episodeLike = node.episode_number != null || node.season_number != null || node.still_path != null;
-        if (r.cardId == null && node.id != null && !node.url && !episodeLike &&
+        var epLike = node.episode_number != null || node.season_number != null || node.still_path != null;
+        if (r.cardId == null && node.id != null && !node.url && !epLike &&
           (node.title || node.name || node.original_title || node.original_name) &&
           (node.poster_path || node.backdrop_path || node.release_date || node.first_air_date ||
             node.number_of_seasons || node.original_title || node.original_name)) {
-          var cid = num(node.id);
+          var cid = toInt(node.id);
           if (cid != null) {
             r.cardId = cid;
             r.cardTv = !!(node.number_of_seasons || node.first_air_date || node.original_name ||
@@ -992,40 +2405,40 @@
 
         for (var k in node) {
           if (!Object.prototype.hasOwnProperty.call(node, k)) continue;
+          if (k === 'segments') continue;
           var v = node[k];
           if (v && typeof v === 'object') this.scan(v, depth + 1, r, seen);
         }
       }
     };
 
-    /* ---------- контроллер ---------- */
-
     var C = {
-      video: null, src: '', meta: null, segs: [], payload: null,
-      dismissed: {}, handled: {}, activeKey: null, shownAuto: null, onTime: null,
-      audioStarted: false, cues: null, reAnalyzed: false,
+      video: null, src: '', meta: null, payload: null,
+      rawDbSegs: [], payloadSegs: [], segs: [], skippedHistory: [],
+      dismissed: {}, briefShown: {}, activeKey: null,
+      onTime: null, subsTried: false, fetchedWithDur: false,
 
       init: function () {
         var self = this;
 
         try {
           if (Lampa.Player && Lampa.Player.listener) {
-            Lampa.Player.listener.follow('start', function (e) { self.payload = e; log('событие: start'); });
-            Lampa.Player.listener.follow('destroy', function () { log('событие: destroy'); self.reset(); });
+            Lampa.Player.listener.follow('start', function (e) { self.payload = e; log('Player.start'); });
+            Lampa.Player.listener.follow('destroy', function () { log('Player.destroy'); self.reset(); });
           }
-        } catch (e) { log('Player.listener:', e); }
+        } catch (e) {}
         try {
           if (Lampa.Listener) {
             Lampa.Listener.follow('player', function (e) {
               if (!e || typeof e !== 'object') return;
-              if (e.type === 'start') { self.payload = e.data || e; log('событие: player.start'); }
-              else if (e.type === 'destroy') { log('событие: player.destroy'); self.reset(); }
+              if (e.type === 'start') { self.payload = e.data || e; }
+              else if (e.type === 'destroy') { self.reset(); }
             });
           }
-        } catch (e) { log('Listener:', e); }
+        } catch (e) {}
 
-        setInterval(function () { self.tick(); }, 1200);
-        log('запущен, версия', window.__skipIntroVersion);
+        setInterval(function () { self.tick(); }, 1000);
+        log('готов, v' + window.__skipIntroVersion);
       },
 
       reset: function () {
@@ -1033,12 +2446,13 @@
           try { this.video.removeEventListener('timeupdate', this.onTime); } catch (e) {}
         }
         this.video = null; this.onTime = null; this.src = '';
-        this.meta = null; this.segs = []; this.payload = null;
-        this.dismissed = {}; this.handled = {};
-        this.activeKey = null; this.shownAuto = null;
-        this.audioStarted = false; this.cues = null; this.reAnalyzed = false;
-        Button.hide();
-        AudioDet.stop();
+        this.meta = null; this.payload = null;
+        this.rawDbSegs = []; this.payloadSegs = []; this.segs = []; this.skippedHistory = [];
+        this.dismissed = {}; this.briefShown = {}; this.activeKey = null;
+        this.subsTried = false; this.fetchedWithDur = false;
+        UI.hide();
+        UI.hideUndo();
+        UI.renderTimeline([], 0);
       },
 
       tick: function () {
@@ -1064,12 +2478,27 @@
 
           var same = v === this.video && (!src || !this.src || src === this.src);
           if (!same) {
-            if (!v.paused && v.currentTime > 0.3 && !v.ended) this.begin(v, src);
+            if (!v.paused && v.currentTime > 0.2 && !v.ended) this.begin(v, src);
             return;
           }
+
           if (this.video) {
-            Button.keepAlive();
-            this.reAnalyze();
+            UI.attach();
+            var dur = (v.duration > 0 && isFinite(v.duration)) ? v.duration : 0;
+            if (!this.fetchedWithDur && dur > 0) {
+              this.fetchedWithDur = true;
+              if (this.meta && this.meta.rawSegments) {
+                this.payloadSegs = PayloadSegs.parse(this.meta.rawSegments, dur);
+              }
+              this.rebuild();
+              if (this.meta && this.meta.trackable && !S.test()) {
+                this.fetchOnline(v, this.meta, dur);
+              }
+            }
+            if (this.segs.length && S.timeline() && dur > 0 &&
+              (!UI.markersEl || !document.body.contains(UI.markersEl))) {
+              UI.renderTimeline(this.segs, dur);
+            }
             this.check();
           }
         } catch (e) { log('tick:', e); }
@@ -1079,238 +2508,211 @@
         if (this.video && this.onTime) {
           try { this.video.removeEventListener('timeupdate', this.onTime); } catch (e) {}
         }
-        this.video = v; this.src = src || ''; this.onTime = null;
-        this.segs = []; this.dismissed = {}; this.handled = {};
-        this.activeKey = null; this.shownAuto = null;
-        this.audioStarted = false; this.cues = null; this.reAnalyzed = false;
-        Button.hide(); AudioDet.stop();
+        this.video = v; this.src = src || '';
+        this.rawDbSegs = []; this.payloadSegs = []; this.segs = []; this.skippedHistory = [];
+        this.dismissed = {}; this.briefShown = {}; this.activeKey = null;
+        this.subsTried = false;
+        var dur = (v.duration > 0 && isFinite(v.duration)) ? v.duration : 0;
+        this.fetchedWithDur = dur > 0;
+        UI.hide();
+        UI.hideUndo();
 
         var meta = Meta.resolve(this.payload);
         this.meta = meta;
 
         if (S.debug()) {
           toast('SkipIntro: ' + (meta.isMovie ? 'фильм' : 'S' + meta.season + 'E' + meta.episode) +
-            ' | tmdb: ' + meta.tmdbId + (meta.imdbId ? ' | imdb: ' + meta.imdbId : ''));
+            ' | tmdb:' + meta.tmdbId + (meta.imdbId ? ' | ' + meta.imdbId : ''));
         }
 
-        if (meta.isMovie && !S.movies()) { log('фильмы отключены'); return; }
+        if (meta.isMovie && !S.movies()) return;
 
         var self = this;
         this.onTime = function () { self.check(); };
         try { v.addEventListener('timeupdate', this.onTime); } catch (e) {}
 
         if (S.test()) {
-          this.segs = [{ type: 'intro', start: 3, end: 180, confidence: 'high', source: 'test' }];
-          log('ТЕСТОВЫЙ РЕЖИМ');
+          this.rawDbSegs = [{ start: 3, end: 180, type: 'intro', category: 'skip', priority: 300, source: 'Test', agreed: true }];
+          this.rebuild();
           return;
         }
 
-        var pre = meta.trackable ? (DC.get(meta) || []) : [];
-        if (pre.length) {
-          this.segs = this.clean(pre, 0);
-          log('из кэша прошлой детекции:', this.segs.length);
+        if (meta.rawSegments) {
+          this.payloadSegs = PayloadSegs.parse(meta.rawSegments, dur);
+          this.rebuild();
         }
 
-        this.startDetection();
-        this.loadApi();
+        if (meta.trackable) {
+          this.fetchOnline(v, meta, dur);
+        } else if (S.subsFallback()) {
+          this.trySubs(v, meta);
+        }
       },
 
-      startDetection: function () {
-        if (!S.detect() || !this.video || !this.meta) return;
-        var self = this, v = this.video, meta = this.meta;
-        log('умная детекция запущена');
-
-        if (!this.audioStarted && !this.hasType('intro')) {
-          this.audioStarted = true;
-          AudioDet.detect(v, meta.isMovie).then(function (seg) {
-            if (self.video !== v || !seg) return;
-            log('звук: заставка', rnd(seg.start), '-', rnd(seg.end));
-            self.mergeSegs([seg]);
-          });
-        } else {
-          this.audioStarted = true;
-        }
-
-        var delays = [0, 6000, 15000, 35000];
-        function attempt(i) {
-          if (self.video !== v) return;
-          Subs.find(v, meta.subs && meta.subs.length ? meta.subs : null, function (cues) {
-            if (self.video !== v) return;
-            if (cues) {
-              self.cues = cues;
-              var segs = Subs.analyze(cues, v.duration || 0, meta.isMovie);
-              log('субтитры: сегментов', segs.length);
-              if (segs.length) self.mergeSegs(segs);
-            } else if (i + 1 < delays.length) {
-              setTimeout(function () { attempt(i + 1); }, delays[i + 1]);
-            } else {
-              log('субтитры недоступны');
+      fetchOnline: function (v, meta, dur) {
+        var self = this;
+        Sources.fetchAll(meta, dur, function (partial) {
+          if (self.video !== v || self.meta !== meta) return;
+          self.rawDbSegs = partial;
+          self.rebuild();
+        }).then(function (finalSegs) {
+          if (self.video !== v || self.meta !== meta) return;
+          if (finalSegs && finalSegs.length) {
+            self.rawDbSegs = finalSegs;
+          }
+          self.rebuild();
+          if (S.debug()) {
+            var summary = [];
+            for (var i = 0; i < self.segs.length; i++) {
+              summary.push(self.segs[i].type + ' ' + fmtTime(self.segs[i].start) + '-' + fmtTime(self.segs[i].end) +
+                ' (' + self.segs[i].source + ')');
             }
-          });
-        }
-        attempt(0);
-      },
-
-      reAnalyze: function () {
-        if (this.reAnalyzed || !this.cues || !this.video || !this.meta) return;
-        var d = this.video.duration || 0;
-        if (d > 0) {
-          this.reAnalyzed = true;
-          var segs = Subs.analyze(this.cues, d, this.meta.isMovie);
-          if (segs.length) this.mergeSegs(segs);
-        }
-      },
-
-      loadApi: function () {
-        var self = this, v = this.video, meta = this.meta;
-        if (!meta || !meta.trackable) { log('ID не найдены — только детекция'); return; }
-
-        Sources.load(meta).then(function (segs) {
-          if (self.meta !== meta || self.video !== v) return;
-          var dc = DC.get(meta) || [];
-          var all = (segs || []).concat(dc);
-          if (all.length) self.applyApi(all);
-          else log('базы и кэш пусты — надеемся на детекцию');
+            toast('SkipIntro: ' + (summary.length ? summary.join(', ') : 'сегменты не найдены'), 5000);
+          }
+          if (!self.segs.length && S.subsFallback() && !self.subsTried) {
+            self.trySubs(v, meta);
+          }
         });
       },
 
-      applyApi: function (segs) {
-        var add = this.clean(segs, this.video ? this.video.duration || 0 : 0);
-        if (!add.length) return;
-
-        for (var i = 0; i < add.length; i++) {
-          var n = add[i];
-          for (var j = this.segs.length - 1; j >= 0; j--) {
-            var e = this.segs[j];
-            if (e.type === n.type && Math.min(e.end, n.end) - Math.max(e.start, n.start) > -10) {
-              this.segs.splice(j, 1);
-            }
+      trySubs: function (v, meta) {
+        var self = this;
+        this.subsTried = true;
+        Subs.find(v, meta.subs, function (cues) {
+          if (self.video !== v || !cues) return;
+          var dur = (v.duration > 0 && isFinite(v.duration)) ? v.duration : 0;
+          var found = Subs.analyze(cues, dur, meta.isMovie);
+          if (found.length && !self.rawDbSegs.length) {
+            self.rawDbSegs = found;
+            self.rebuild();
+            log('субтитры: найдено сегментов:', found.length);
           }
-          this.segs.push(n);
-        }
-        this.segs.sort(function (a, b) { return a.start - b.start; });
-
-        if (this.meta && this.meta.trackable) DC.set(this.meta, this.segs);
-        if (this.hasType('intro')) AudioDet.stop();
-        this.logSegs('база');
-        if (S.debug()) toast('SkipIntro: найдено сегментов — ' + this.segs.length);
+        });
       },
 
-      mergeSegs: function (segs) {
-        var add = this.clean(segs, this.video ? this.video.duration || 0 : 0);
-        var changed = false;
-        for (var i = 0; i < add.length; i++) {
-          var n = add[i], hit = false;
-          for (var j = 0; j < this.segs.length; j++) {
-            var e = this.segs[j];
-            if (e.type !== n.type) continue;
-            if (Math.min(e.end, n.end) - Math.max(e.start, n.start) > 0) {
-              e.start = Math.min(e.start, n.start);
-              e.end = Math.max(e.end, n.end);
-              e.confidence = 'high';
-              hit = true; changed = true;
-              break;
-            }
-          }
-          if (!hit) {
-            var exists = false;
-            for (var q = 0; q < this.segs.length; q++) if (this.segs[q].type === n.type) { exists = true; break; }
-            if (!exists) { this.segs.push(n); changed = true; }
-          }
-        }
-        if (changed) {
-          this.segs.sort(function (a, b) { return a.start - b.start; });
-          if (this.meta && this.meta.trackable && this.segs.length) DC.set(this.meta, this.segs);
-          if (this.hasType('intro')) AudioDet.stop();
-          this.logSegs('детекция');
-        }
+      rebuild: function () {
+        if (!this.video) return;
+        var dur = (this.video.duration > 0 && isFinite(this.video.duration)) ? this.video.duration : 0;
+        var chData = Chapters.extract(this.video);
+        var combined = this.rawDbSegs.concat(this.payloadSegs);
+        this.segs = Pipeline.build(combined, chData, dur, this.skippedHistory);
+        UI.renderTimeline(this.segs, dur);
+        log('сегменты:', this.segs.map(function (s) {
+          return s.type + ' ' + rnd(s.start) + '-' + rnd(s.end) + 's [' + s.source + ']';
+        }).join(', ') || 'нет');
       },
 
-      logSegs: function (from) {
-        var s = [];
-        for (var i = 0; i < this.segs.length; i++) {
-          s.push(this.segs[i].type + ' ' + this.segs[i].start + '-' + this.segs[i].end + 's');
-        }
-        log('сегменты (' + from + '):', s.join(', ') || 'нет');
-      },
-
-      hasType: function (t) {
-        for (var i = 0; i < this.segs.length; i++) if (this.segs[i].type === t) return true;
-        return false;
-      },
-
-      clean: function (segs, dur) {
-        var out = [];
-        if (!segs || typeof segs.length !== 'number') return out;
-        for (var i = 0; i < segs.length; i++) {
-          var s = segs[i];
-          if (!s || s.start == null || s.end == null) continue;
-          var a = Number(s.start), b = Number(s.end);
-          if (isNaN(a) || isNaN(b) || b - a < 5) continue;
-          a = Math.max(0, a);
-          if (dur) {
-            if (a > dur - 5) continue;
-            b = Math.min(b, dur);
-          }
-          if (b - a < 5) continue;
-          out.push({ type: s.type, start: rnd(a), end: rnd(b), confidence: s.confidence || 'high', source: s.source || '' });
-        }
-        out.sort(function (x, y) { return x.start - y.start; });
-        return out;
+      modeFor: function (seg) {
+        if (seg.category === 'ad') return S.autoAd() ? 'auto_instant' : 'full';
+        return seg.isEnding ? S.modeCredits() : S.modeIntro();
       },
 
       check: function () {
-        if (!this.video || !this.meta) return;
-        var t = this.video.currentTime, seg = null;
+        if (!this.video || !this.segs.length) return;
+        var t = this.video.currentTime;
+        var seg = null;
 
         for (var i = 0; i < this.segs.length; i++) {
           var s = this.segs[i];
-          if (t >= s.start && t < s.end - 2 && S.typeOn(s.type)) { seg = s; break; }
+          if (!s.skipped && t >= s.start && t < s.end - 1 && S.typeOn(s.type)) {
+            seg = s;
+            break;
+          }
         }
 
-        if (!seg || seg.end - t < 3) {
+        if (!seg || seg.end - t < 1.5) {
           if (this.activeKey !== null) {
-            this.activeKey = null; this.shownAuto = null;
-            Button.hide();
+            this.activeKey = null;
+            UI.hide();
           }
           return;
         }
 
-        var key = seg.type + ':' + seg.start + ':' + seg.end;
-        var auto = !this.dismissed[key] && !this.handled[key] &&
-          (S.auto() || (this.meta.key && Smart.has(this.meta.key, seg.type)));
+        var mode = this.modeFor(seg);
+        if (mode === 'off') {
+          if (this.activeKey !== null) { this.activeKey = null; UI.hide(); }
+          return;
+        }
 
-        if (key === this.activeKey && auto === this.shownAuto) return;
-        this.activeKey = key; this.shownAuto = auto;
+        if (mode === 'auto_instant') {
+          this.performSkip(seg);
+          return;
+        }
 
-        var self = this, label = LABELS[seg.type] || LABELS.intro;
-        if (auto) {
-          this.handled[key] = true;
-          Button.showAuto(label,
-            function () { self.skip(seg); },
-            function () { self.cancel(key, seg); });
+        var key = seg.type + ':' + rnd(seg.start) + ':' + rnd(seg.end);
+        if (key === this.activeKey) return;
+        if (mode === 'brief' && this.briefShown[key]) return;
+
+        this.activeKey = key;
+        var self = this;
+        var label = LABELS[seg.type] || LABELS.unknown;
+        if (seg.reachesEnd && seg.isEnding && S.nextOnCredits() && this.hasNextEpisode()) {
+          label = 'Следующая серия';
+        }
+
+        if (mode === 'auto' && !this.dismissed[key]) {
+          UI.showAuto(label,
+            function () { self.performSkip(seg); },
+            function () { self.dismissed[key] = true; self.activeKey = null; UI.hide(); }
+          );
         } else {
-          Button.show(label, function () { self.skip(seg); });
+          if (mode === 'brief') this.briefShown[key] = true;
+          UI.show(label, mode === 'brief', function () { self.performSkip(seg); });
         }
       },
 
-      skip: function (seg) {
-        if (!this.video) return;
-        var to = seg.end, d = this.video.duration || 0;
-        if (d) to = Math.min(to, d);
-        try { this.video.currentTime = to; } catch (e) {}
-        if (this.meta && this.meta.key) Smart.set(this.meta.key, seg.type, true);
-        this.activeKey = null; this.shownAuto = null;
-        Button.hide();
-        log('пропущено:', seg.type, seg.start, '->', seg.end);
+      hasNextEpisode: function () {
+        try {
+          if (window.Lampa && Lampa.Player && typeof Lampa.Player.playlist === 'function') {
+            var pl = Lampa.Player.playlist();
+            if (pl && pl.length > 1) {
+              var cur = typeof Lampa.Player.played === 'function' ? Lampa.Player.played() : -1;
+              if (typeof cur === 'number') return cur >= 0 && cur < pl.length - 1;
+              if (cur && typeof cur === 'object') {
+                var idx = pl.indexOf(cur);
+                return idx >= 0 && idx < pl.length - 1;
+              }
+            }
+          }
+        } catch (e) {}
+        return false;
       },
 
-      cancel: function (key, seg) {
-        this.dismissed[key] = true;
-        if (this.meta && this.meta.key) Smart.set(this.meta.key, seg.type, false);
-        this.activeKey = null; this.shownAuto = null;
-        Button.hide();
-        log('автопропуск отменён');
+      performSkip: function (seg) {
+        if (!this.video) return;
+        var self = this;
+        var fromTime = this.video.currentTime;
+        seg.skipped = true;
+        this.skippedHistory.push({ type: seg.type, start: seg.start, end: seg.end });
+        this.activeKey = null;
+        UI.hide();
+
+        if (seg.reachesEnd && seg.isEnding && S.nextOnCredits() && this.hasNextEpisode()) {
+          try {
+            if (Lampa.PlayerPlaylist && typeof Lampa.PlayerPlaylist.next === 'function') {
+              log('титры до конца -> следующая серия');
+              Lampa.PlayerPlaylist.next();
+              return;
+            }
+            if (Lampa.Player && typeof Lampa.Player.next === 'function') {
+              log('титры до конца -> следующая серия');
+              Lampa.Player.next();
+              return;
+            }
+          } catch (e) {}
+        }
+
+        var d = (this.video.duration > 0 && isFinite(this.video.duration)) ? this.video.duration : 0;
+        var target = d ? Math.min(seg.end, Math.max(0, d - 0.5)) : seg.end;
+        try { this.video.currentTime = target; } catch (e) {}
+        log('пропущено:', seg.type, rnd(fromTime) + 's -> ' + rnd(target) + 's [' + seg.source + ']');
+
+        UI.showUndo(fromTime, function () {
+          if (!self.video) return;
+          try { self.video.currentTime = fromTime; } catch (e) {}
+          UI.hideUndo();
+          log('откат к', rnd(fromTime) + 's');
+        });
       },
 
       dump: function () {
@@ -1327,14 +2729,23 @@
       }
     };
 
-    try { S.init(); } catch (e) { log('Settings:', e); }
-    try { C.init(); } catch (e) { log('Controller:', e); }
+    function startPlugin() {
+      try { S.init(); } catch (e) { log('Settings:', e); }
+      try { C.init(); } catch (e) { log('Controller:', e); }
+      window.__skipIntro = C;
+    }
 
-    window.__skipIntro = C;
-    toast('Пропуск заставок v3.2: загружен');
+    if (window.appready) {
+      startPlugin();
+    } else if (window.Lampa && Lampa.Listener) {
+      Lampa.Listener.follow('app', function (e) {
+        if (e.type === 'ready') startPlugin();
+      });
+    } else {
+      startPlugin();
+    }
 
   } catch (e) {
-    try { console.error('[SkipIntro] критическая ошибка:', e); } catch (e2) {}
-    try { Lampa.Toast.show({ title: 'SkipIntro: ошибка — ' + (e && e.message ? e.message : e) }); } catch (e3) {}
+    try { console.error('[SkipIntro] ошибка:', e); } catch (e2) {}
   }
 })();
