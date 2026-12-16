@@ -5,7 +5,7 @@
   window.__skipIntroV4Loaded = true;
   window.__skipIntroV3Loaded = true;
   window.__skipIntroLoaded = true;
-  window.__skipIntroVersion = '4.6';
+  window.__skipIntroVersion = '4.7';
 
   try {
 
@@ -235,7 +235,7 @@
 
         var modeValues = {
           full: 'Кнопка весь сегмент',
-          brief: 'Кнопка кратко (7 сек)',
+          brief: 'Кнопка на время',
           auto: 'Автопропуск (4 сек)',
           off: 'Выключено'
         };
@@ -248,6 +248,11 @@
 
         p({ component: 'skip_intro', param: { name: 'skip_intro_mode_credits', type: 'select', default: 'full', values: modeValues },
           field: { name: 'Титры / концовка', description: 'Отдельный режим для финальных титров' } });
+
+        p({ component: 'skip_intro',
+          param: { name: 'skip_intro_brief_sec', type: 'select', default: '10',
+            values: { '5': '5 сек', '7': '7 сек', '10': '10 сек', '15': '15 сек', '20': '20 сек' } },
+          field: { name: 'Время показа кнопки', description: 'Сколько секунд показывать кнопку (и кнопку «Вернуться»)' } });
 
         p({ component: 'skip_intro', param: { name: 'skip_intro_auto_ad', type: 'trigger', default: true },
           field: { name: 'Автопропуск рекламы (ad)', description: 'Мгновенно пропускать рекламные сегменты от балансера' } });
@@ -302,6 +307,7 @@
       enabled: function () { return this.f('skip_intro_enabled', true) !== false; },
       modeIntro: function () { return this.f('skip_intro_mode_intro', 'full') || 'full'; },
       modeCredits: function () { return this.f('skip_intro_mode_credits', 'full') || 'full'; },
+      briefSec: function () { var n = parseInt(this.f('skip_intro_brief_sec', '10'), 10); return (n >= 3 && n <= 60) ? n : 10; },
       autoAd: function () { return this.f('skip_intro_auto_ad', true) !== false; },
       nextOnCredits: function () { return this.f('skip_intro_next_on_credits', true) !== false; },
       timeline: function () { return this.f('skip_intro_timeline', true) !== false; },
@@ -2140,11 +2146,11 @@
 
     var UI = {
       el: null, undoEl: null, markersEl: null,
-      visible: false, undoVisible: false, docked: false, panelFocused: false,
+      visible: false, undoVisible: false, docked: false,
       _cdIv: null, _briefIv: null, _undoIv: null, _lastPress: 0,
       _suppressUntil: 0, _suppressCode: 0, _lastTimelineSig: '',
       _shieldActive: false, _shieldVideo: null, _shieldTimer: null, _shieldEndTimer: null, _shieldHandler: null,
-      label: null, hint: null, fill: null, prog: null, undoText: null, undoHint: null, undoFill: null, undoProg: null,
+      label: null, hint: null, prog: null, undoText: null, undoHint: null, undoProg: null,
       SKIPN: { enter: 'OK', space: 'Пробел', red: 'Красная', green: 'Зелёная', yellow: 'Жёлтая', blue: 'Синяя' },
       CANCELN: { back: 'Назад', red: 'Красную', green: 'Зелёную', yellow: 'Жёлтую', blue: 'Синюю' },
 
@@ -2154,34 +2160,26 @@
         st.id = 'skip-intro-v4-css';
         st.textContent = [
           '.player.skip-intro-no-hud .player-panel,.player.skip-intro-no-hud .player-info{opacity:0 !important;visibility:hidden !important;pointer-events:none !important;transition:none !important}',
-          '.skip-intro-btn{position:absolute;right:44px;bottom:136px;display:flex;align-items:center;padding:13px 20px 16px 16px;background:linear-gradient(135deg,rgba(18,22,34,.92),rgba(12,15,24,.88));border:1px solid rgba(255,255,255,.26);border-radius:14px;color:#fff;font-size:1.02em;font-family:inherit;font-weight:600;letter-spacing:.25px;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:99999;opacity:0;visibility:hidden;pointer-events:none;transform:translate3d(20px,8px,0) scale(.94);will-change:transform,opacity;outline:none;overflow:hidden;box-shadow:0 10px 30px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.16);transition:opacity .28s cubic-bezier(.16,1,.3,1),visibility .28s cubic-bezier(.16,1,.3,1),transform .32s cubic-bezier(.16,1,.3,1),bottom .26s cubic-bezier(.16,1,.3,1),background .2s ease,border-color .2s ease,box-shadow .2s ease}',
-          '.skip-intro-btn.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translate3d(0,0,0) scale(1)}',
+          '.skip-intro-btn{position:absolute;right:40px;bottom:140px;display:flex;align-items:center;padding:12px 20px 14px 16px;background:rgba(16,18,24,.78);border:1px solid rgba(255,255,255,.28);border-radius:10px;color:#fff;font-size:1em;font-family:inherit;font-weight:600;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:99999;opacity:0;visibility:hidden;pointer-events:none;transform:translate3d(0,10px,0);will-change:transform,opacity;outline:none;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.45);transition:opacity .24s ease,visibility .24s ease,transform .24s ease,bottom .22s ease,background .18s ease,border-color .18s ease}',
+          '.skip-intro-btn.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translate3d(0,0,0)}',
           '.skip-intro-btn.docked{bottom:225px}',
-          '.skip-intro-btn.docked .si-prog,.skip-intro-btn.docked .si-fill{opacity:0}',
-          '.skip-intro-btn.ready{border-color:rgba(140,184,255,.72);box-shadow:0 10px 32px rgba(0,0,0,.6),0 0 0 1px rgba(122,162,255,.32),inset 0 1px 0 rgba(255,255,255,.22)}',
-          '.skip-intro-btn:hover,.skip-intro-btn.focused{background:linear-gradient(135deg,rgba(36,48,74,.96),rgba(24,32,52,.94));border-color:#ffffff;box-shadow:0 12px 38px rgba(0,0,0,.68),0 0 0 2px rgba(122,162,255,.85);transform:translate3d(0,0,0) scale(1.04)}',
-          '.skip-intro-btn .si-fill{position:absolute;left:0;top:0;right:0;bottom:0;background:linear-gradient(90deg,rgba(110,168,254,.24),rgba(110,168,254,.08));z-index:1;pointer-events:none;transform-origin:left center;transform:scaleX(1);will-change:transform;transition:transform .16s linear,opacity .2s ease}',
-          '.skip-intro-btn .si-icon{position:relative;z-index:2;width:21px;height:21px;flex:0 0 21px;margin-right:11px;color:#9cc2ff}',
-          '.skip-intro-btn .si-label{position:relative;z-index:2}',
-          '.skip-intro-btn .si-hint{position:relative;z-index:2;font-size:.72em;font-weight:600;color:rgba(255,255,255,.92);background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.24);border-radius:6px;padding:3px 8px;margin-left:12px;letter-spacing:.3px}',
-          '.skip-intro-btn .si-prog{position:absolute;left:0;right:0;bottom:0;height:4px;background:linear-gradient(90deg,#6ea8fe,#c2dbff,#ffffff);z-index:3;transform-origin:left center;transform:scaleX(1);will-change:transform;transition:transform .16s linear,opacity .2s ease;pointer-events:none}',
-          '.skip-intro-btn.countdown .si-fill{background:linear-gradient(90deg,rgba(255,193,7,.24),rgba(110,168,254,.14))}',
-          '.skip-intro-btn.countdown .si-prog{background:linear-gradient(90deg,#ffca2c,#7aa2ff,#ffffff)}',
-          '.skip-intro-undo{position:absolute;right:44px;bottom:136px;display:flex;align-items:center;padding:12px 18px 15px 16px;background:linear-gradient(135deg,rgba(20,24,36,.92),rgba(14,17,26,.88));border:1px solid rgba(255,255,255,.28);border-radius:14px;color:#fff;font-size:.96em;font-family:inherit;font-weight:600;white-space:nowrap;cursor:pointer;z-index:99998;opacity:0;visibility:hidden;pointer-events:none;overflow:hidden;transform:translate3d(16px,6px,0) scale(.95);will-change:transform,opacity;box-shadow:0 10px 28px rgba(0,0,0,.52),inset 0 1px 0 rgba(255,255,255,.14);transition:opacity .26s ease,visibility .26s ease,transform .3s cubic-bezier(.16,1,.3,1),bottom .26s cubic-bezier(.16,1,.3,1),background .2s ease,border-color .2s ease,box-shadow .2s ease}',
-          '.skip-intro-undo.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translate3d(0,0,0) scale(1)}',
+          '.skip-intro-btn.docked .si-prog{opacity:0}',
+          '.skip-intro-btn:hover,.skip-intro-btn:focus{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.78)}',
+          '.skip-intro-btn .si-icon{width:20px;height:20px;flex:0 0 20px;margin-right:10px}',
+          '.skip-intro-btn .si-hint{font-size:.72em;font-weight:400;opacity:.7;margin-left:12px;padding-left:12px;border-left:1px solid rgba(255,255,255,.25)}',
+          '.skip-intro-btn .si-prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.88);transform-origin:left center;transform:scaleX(1);will-change:transform;transition:transform .16s linear,opacity .2s ease;pointer-events:none}',
+          '.skip-intro-undo{position:absolute;right:40px;bottom:140px;display:flex;align-items:center;padding:11px 18px 13px 15px;background:rgba(16,18,24,.78);border:1px solid rgba(255,255,255,.26);border-radius:10px;color:#fff;font-size:.94em;font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;z-index:99998;opacity:0;visibility:hidden;pointer-events:none;overflow:hidden;transform:translate3d(0,10px,0);will-change:transform,opacity;box-shadow:0 6px 22px rgba(0,0,0,.42);transition:opacity .22s ease,visibility .22s ease,transform .22s ease,bottom .22s ease,background .18s ease,border-color .18s ease}',
+          '.skip-intro-undo.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translate3d(0,0,0)}',
           '.skip-intro-undo.docked{bottom:225px}',
-          '.skip-intro-undo.docked .si-undo-prog,.skip-intro-undo.docked .si-undo-fill{opacity:0}',
-          '.skip-intro-undo:hover,.skip-intro-undo.focused{background:linear-gradient(135deg,rgba(36,48,74,.96),rgba(24,32,52,.94));border-color:#ffffff;box-shadow:0 12px 36px rgba(0,0,0,.68),0 0 0 2px rgba(122,162,255,.85);transform:translate3d(0,0,0) scale(1.04)}',
-          '.skip-intro-undo .si-undo-fill{position:absolute;left:0;top:0;right:0;bottom:0;background:linear-gradient(90deg,rgba(148,163,184,.2),rgba(148,163,184,.06));z-index:1;pointer-events:none;transform-origin:left center;transform:scaleX(1);will-change:transform;transition:transform .16s linear,opacity .2s ease}',
-          '.skip-intro-undo .si-undo-icon{position:relative;z-index:2;width:19px;height:19px;flex:0 0 19px;margin-right:10px;color:#cbd5e1}',
-          '.skip-intro-undo .si-undo-label{position:relative;z-index:2}',
-          '.skip-intro-undo .si-undo-hint{position:relative;z-index:2;font-size:.72em;font-weight:600;color:rgba(255,255,255,.92);background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.24);border-radius:6px;padding:3px 8px;margin-left:12px;letter-spacing:.3px}',
-          '.skip-intro-undo .si-undo-prog{position:absolute;left:0;right:0;bottom:0;height:4px;background:linear-gradient(90deg,#94a3b8,#e2e8f0,#ffffff);z-index:3;transform-origin:left center;transform:scaleX(1);will-change:transform;transition:transform .16s linear,opacity .2s ease;pointer-events:none}',
+          '.skip-intro-undo.docked .si-undo-prog{opacity:0}',
+          '.skip-intro-undo:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.72)}',
+          '.skip-intro-undo .si-undo-hint{font-size:.74em;font-weight:400;opacity:.7;margin-left:10px;padding-left:10px;border-left:1px solid rgba(255,255,255,.25)}',
+          '.skip-intro-undo .si-undo-prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.82);transform-origin:left center;transform:scaleX(1);will-change:transform;transition:transform .16s linear,opacity .2s ease;pointer-events:none}',
           '.skip-intro-markers{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:5;border-radius:inherit;overflow:hidden}',
           '.skip-intro-marker{position:absolute;top:0;bottom:0;min-width:3px;border-radius:2px;box-sizing:border-box}',
-          '.skip-intro-marker.intro,.skip-intro-marker.recap,.skip-intro-marker.unknown{background:rgba(110,168,254,.9);box-shadow:0 0 6px rgba(110,168,254,.55)}',
-          '.skip-intro-marker.credits,.skip-intro-marker.preview{background:rgba(167,139,250,.88);box-shadow:0 0 6px rgba(167,139,250,.5)}',
-          '.skip-intro-marker.ad{background:rgba(255,193,7,.94);box-shadow:0 0 6px rgba(255,193,7,.6)}'
+          '.skip-intro-marker.intro,.skip-intro-marker.recap,.skip-intro-marker.unknown{background:rgba(110,168,254,.85)}',
+          '.skip-intro-marker.credits,.skip-intro-marker.preview{background:rgba(167,139,250,.82)}',
+          '.skip-intro-marker.ad{background:rgba(255,193,7,.9)}'
         ].join('\n');
         document.head.appendChild(st);
       },
@@ -2198,13 +2196,13 @@
 
       debounce: function () {
         var n = Date.now();
-        if (n - this._lastPress < 320) return false;
+        if (n - this._lastPress < 300) return false;
         this._lastPress = n;
         return true;
       },
 
       markSuppressed: function (code) {
-        this._suppressUntil = Date.now() + 650;
+        this._suppressUntil = Date.now() + 550;
         this._suppressCode = code || 0;
       },
 
@@ -2219,12 +2217,8 @@
         if (this._shieldActive) return false;
         try {
           var p = document.querySelector('.player-panel');
-          if (!p) return false;
-          if (p.classList && (p.classList.contains('panel--visible') || p.classList.contains('active'))) return true;
-          if (window.getComputedStyle) {
-            var cs = getComputedStyle(p);
-            return cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity) > 0.1;
-          }
+          if (!p || !p.classList) return false;
+          return p.classList.contains('panel--visible');
         } catch (e) {}
         return false;
       },
@@ -2254,7 +2248,7 @@
             self._shieldEndTimer = setTimeout(function () {
               self.hidePanelNow();
               self.endSkipShield();
-            }, 400);
+            }, 350);
           }
         };
         this._shieldHandler = onEv;
@@ -2268,7 +2262,7 @@
         this._shieldTimer = setTimeout(function () {
           self.hidePanelNow();
           self.endSkipShield();
-        }, 3800);
+        }, 3000);
       },
 
       endSkipShield: function () {
@@ -2290,15 +2284,9 @@
 
       setDocked: function (isDocked) {
         this.docked = !!isDocked;
-        if (!this.docked) this.setPanelFocus(false);
         if (this.el) {
-          if (this.docked) {
-            this.el.classList.add('docked');
-            this.el.classList.remove('ready');
-          } else {
-            this.el.classList.remove('docked');
-            if (this.visible) this.el.classList.add('ready');
-          }
+          if (this.docked) this.el.classList.add('docked');
+          else this.el.classList.remove('docked');
         }
         if (this.undoEl) {
           if (this.docked) this.undoEl.classList.add('docked');
@@ -2306,48 +2294,14 @@
         }
       },
 
-      setPanelFocus: function (focused) {
-        this.panelFocused = !!focused;
-        if (this.el) {
-          if (this.panelFocused && this.visible) this.el.classList.add('focused');
-          else this.el.classList.remove('focused');
-        }
-        if (this.undoEl) {
-          if (this.panelFocused && !this.visible && this.undoVisible) this.undoEl.classList.add('focused');
-          else this.undoEl.classList.remove('focused');
-        }
-      },
-
-      isAtPanelTop: function () {
-        try {
-          var panel = document.querySelector('.player-panel');
-          if (!panel) return true;
-          var focused = panel.querySelector('.focus');
-          if (!focused) return true;
-          if (focused.classList && (focused.classList.contains('time-line') ||
-            focused.classList.contains('player-panel__timeline') ||
-            focused.closest && focused.closest('.player-panel__timeline'))) {
-            return true;
-          }
-          if (panel.getBoundingClientRect && focused.getBoundingClientRect) {
-            var pr = panel.getBoundingClientRect();
-            var fr = focused.getBoundingClientRect();
-            if (pr.height > 0 && fr.top <= pr.top + pr.height * 0.48) return true;
-          }
-        } catch (e) {}
-        return false;
-      },
-
       setProgress: function (ratio) {
         var sc = 'scaleX(' + Math.max(0, Math.min(1, ratio)).toFixed(4) + ')';
         if (this.prog) this.prog.style.transform = sc;
-        if (this.fill) this.fill.style.transform = sc;
       },
 
       setUndoProgress: function (ratio) {
         var sc = 'scaleX(' + Math.max(0, Math.min(1, ratio)).toFixed(4) + ')';
         if (this.undoProg) this.undoProg.style.transform = sc;
-        if (this.undoFill) this.undoFill.style.transform = sc;
       },
 
       isSkipKey: function (code, ev) {
@@ -2410,15 +2364,7 @@
         var b = document.createElement('div');
         b.className = 'skip-intro-btn';
         b.setAttribute('tabindex', '1');
-
-        this.fill = document.createElement('div');
-        this.fill.className = 'si-fill';
-        b.appendChild(this.fill);
-
-        var iconWrap = document.createElement('span');
-        iconWrap.className = 'si-icon';
-        iconWrap.innerHTML = '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l7 7-7 7"></path><path d="M13 5l7 7-7 7"></path></svg>';
-        b.appendChild(iconWrap);
+        b.innerHTML = '<svg class="si-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l7 7-7 7"></path><path d="M13 5l7 7-7 7"></path></svg>';
 
         this.label = document.createElement('span');
         this.label.className = 'si-label';
@@ -2445,17 +2391,7 @@
         var u = document.createElement('div');
         u.className = 'skip-intro-undo';
 
-        this.undoFill = document.createElement('div');
-        this.undoFill.className = 'si-undo-fill';
-        u.appendChild(this.undoFill);
-
-        var uIcon = document.createElement('span');
-        uIcon.className = 'si-undo-icon';
-        uIcon.innerHTML = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"></polyline><path d="M20 20v-7a4 4 0 0 0-4-4H4"></path></svg>';
-        u.appendChild(uIcon);
-
         this.undoText = document.createElement('span');
-        this.undoText.className = 'si-undo-label';
         u.appendChild(this.undoText);
 
         this.undoHint = document.createElement('span');
@@ -2482,60 +2418,9 @@
             self.endSkipShield();
           }
 
-          var panelOpen = self.isPanelVisible();
-
-          if (panelOpen) {
-            var hasBtn = self.visible || self.undoVisible;
-            if (!hasBtn) {
-              if (self.panelFocused) self.setPanelFocus(false);
-              return false;
-            }
-            var isUpArrow = code === 38 || (ev && ev.key === 'ArrowUp');
-            var isDownArrow = code === 40 || (ev && ev.key === 'ArrowDown');
-            var isSideArrow = code === 37 || code === 39 || (ev && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight'));
-
-            if (self.panelFocused) {
-              if (self.isOkKey(code, ev) || self.isSkipKey(code, ev)) {
-                stopEv(ev);
-                if (!isUp) {
-                  self.markSuppressed(code);
-                  self.setPanelFocus(false);
-                  if (self.visible) b._skip();
-                  else if (self.undoVisible) u._undo();
-                }
-                return true;
-              }
-              if (isDownArrow || self.isCancelKey(code, ev)) {
-                stopEv(ev);
-                if (!isUp) {
-                  self.markSuppressed(code);
-                  self.setPanelFocus(false);
-                }
-                return true;
-              }
-              if (isSideArrow) {
-                self.setPanelFocus(false);
-                return false;
-              }
-              if (isUpArrow) {
-                stopEv(ev);
-                return true;
-              }
-              return false;
-            } else {
-              if (isUpArrow && self.isAtPanelTop()) {
-                stopEv(ev);
-                if (!isUp) {
-                  self.markSuppressed(code);
-                  self.setPanelFocus(true);
-                }
-                return true;
-              }
-              return false;
-            }
+          if (self.isPanelVisible()) {
+            return false;
           }
-
-          if (self.panelFocused) self.setPanelFocus(false);
 
           if (self.visible) {
             if (self.isSkipKey(code, ev)) {
@@ -2604,7 +2489,6 @@
         this.el._onSkip = onSkip || null;
         this.el._onCancel = null;
         this.el._withCancel = false;
-        this.el.classList.remove('countdown');
         this.label.textContent = label || LABELS.intro;
         var k = S.f('skip_intro_key_skip', 'enter');
         this.hint.textContent = this.SKIPN[k] || 'OK';
@@ -2615,7 +2499,7 @@
         this.el.classList.add('visible');
 
         if (brief) {
-          var self = this, t0 = Date.now(), durMs = 7000;
+          var self = this, t0 = Date.now(), durMs = S.briefSec() * 1000;
           this._briefIv = setInterval(function () {
             if (self.isPanelVisible()) {
               self.setDocked(true);
@@ -2636,9 +2520,9 @@
         this.el._onSkip = onSkip || null;
         this.el._onCancel = null;
         this.el._withCancel = false;
-        this.el.classList.remove('countdown');
         this.label.textContent = label || LABELS.intro;
-        this.hint.textContent = 'OK';
+        var k = S.f('skip_intro_key_skip', 'enter');
+        this.hint.textContent = this.SKIPN[k] || 'OK';
         this.setProgress(1);
         this.attach();
         this.visible = true;
@@ -2653,7 +2537,6 @@
         this.el._onSkip = onSkip || null;
         this.el._onCancel = onCancel || null;
         this.el._withCancel = true;
-        this.el.classList.add('countdown');
         this.label.textContent = label || LABELS.intro;
         var k = S.f('skip_intro_key_cancel', 'back');
         this.hint.textContent = (this.CANCELN[k] || 'Назад') + ' — отмена';
@@ -2687,7 +2570,7 @@
         this.undoVisible = true;
         this.setDocked(this.isPanelVisible());
         this.undoEl.classList.add('visible');
-        var self = this, t0 = Date.now(), durMs = 8000;
+        var self = this, t0 = Date.now(), durMs = S.briefSec() * 1000;
         this._undoIv = setInterval(function () {
           if (self.isPanelVisible()) {
             self.setDocked(true);
@@ -2703,11 +2586,7 @@
       hideUndo: function () {
         if (this._undoIv) { clearInterval(this._undoIv); this._undoIv = null; }
         this.undoVisible = false;
-        if (!this.visible) this.setPanelFocus(false);
-        if (this.undoEl) {
-          this.undoEl.classList.remove('visible');
-          this.undoEl.classList.remove('focused');
-        }
+        if (this.undoEl) this.undoEl.classList.remove('visible');
       },
 
       stopTimers: function () {
@@ -2718,12 +2597,7 @@
       hide: function () {
         this.stopTimers();
         this.visible = false;
-        if (!this.undoVisible) this.setPanelFocus(false);
-        if (this.el) {
-          this.el.classList.remove('visible');
-          this.el.classList.remove('ready');
-          this.el.classList.remove('focused');
-        }
+        if (this.el) this.el.classList.remove('visible');
       },
 
       findTimelineBar: function () {
