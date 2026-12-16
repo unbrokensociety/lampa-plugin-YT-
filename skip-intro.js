@@ -5,7 +5,7 @@
   window.__skipIntroV4Loaded = true;
   window.__skipIntroV3Loaded = true;
   window.__skipIntroLoaded = true;
-  window.__skipIntroVersion = '4.8';
+  window.__skipIntroVersion = '4.9';
 
   try {
 
@@ -264,7 +264,7 @@
           field: { name: 'Метки на полосе прогресса', description: 'Отображать сегменты на таймлайне плеера' } });
 
         p({ component: 'skip_intro', param: { name: 'skip_intro_undo', type: 'trigger', default: true },
-          field: { name: 'Кнопка «Вернуть» после пропуска', description: 'Откат случайного пропуска в течение 8 сек' } });
+          field: { name: 'Кнопка «Вернуть» после пропуска', description: 'Откат случайного пропуска (время показа берётся из настройки выше)' } });
 
         p({ component: 'skip_intro', param: { name: 'skip_intro_movies', type: 'trigger', default: true },
           field: { name: 'Работать с фильмами' } });
@@ -1583,7 +1583,7 @@
           var canSeries = m.season != null && m.episode != null;
           if (!(m.isMovie || canSeries)) return [];
 
-          var mayBeAnime = !(m.genreIds && m.genreIds.length) || has(m.genreIds, 16) || m.originalLanguage === 'ja';
+          var mayBeAnime = has(m.genreIds, 16) || m.originalLanguage === 'ja' || (!(m.genreIds && m.genreIds.length) && !m.originalLanguage);
           var knownNonCn = !!(m.originalLanguage || (m.originCountry && m.originCountry.length)) &&
             m.originalLanguage !== 'zh' && !has(m.originCountry, 'CN');
 
@@ -1964,7 +1964,8 @@
 
         var out = [];
         var hasDur = dur > 0 && !isNaN(dur) && isFinite(dur);
-        var maxSegLen = hasDur ? (dur / 3) : 1800;
+        var maxIntroLen = hasDur ? Math.min(dur / 3, 600) : 600;
+        var maxCreditsLen = hasDur ? Math.min(dur / 3, 1500) : 1500;
 
         for (var k = 0; k < list.length; k++) {
           var item = list[k];
@@ -1973,7 +1974,8 @@
           if (isNaN(st) || isNaN(en) || en <= st) continue;
           if (!hasDur && en >= 86400) continue;
           if (en - st < 3) continue;
-          if (hasDur && (en - st > maxSegLen)) continue;
+          var capLen = (item.type === 'credits') ? maxCreditsLen : maxIntroLen;
+          if (en - st > capLen) continue;
 
           var effT = item.type;
           if (effT === 'unknown' && hasDur) {
@@ -2149,6 +2151,7 @@
       visible: false, undoVisible: false, docked: false,
       _cdIv: null, _briefIv: null, _undoIv: null, _lastPress: 0,
       _suppressUntil: 0, _suppressCode: 0, _lastTimelineSig: '',
+      _panelBound: false, _ctrlAdded: false,
       _shieldActive: false, _shieldVideo: null, _shieldTimer: null, _shieldEndTimer: null, _shieldHandler: null,
       label: null, hint: null, prog: null, undoText: null, undoHint: null, undoProg: null,
       SKIPN: { enter: 'OK', space: 'Пробел', red: 'Красная', green: 'Зелёная', yellow: 'Жёлтая', blue: 'Синяя' },
@@ -2159,22 +2162,22 @@
         var st = document.createElement('style');
         st.id = 'skip-intro-v4-css';
         st.textContent = [
-          'body.skip-intro-no-hud .player-panel,body.skip-intro-no-hud .player-info{opacity:0 !important;visibility:hidden !important;pointer-events:none !important;transition:none !important}',
-          '.skip-intro-btn{position:absolute;right:40px;bottom:140px;display:flex;align-items:center;padding:12px 20px 14px 16px;background:rgba(16,18,24,.78);border:1px solid rgba(255,255,255,.28);border-radius:10px;color:#fff;font-size:1em;font-family:inherit;font-weight:600;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:99999;opacity:0;visibility:hidden;pointer-events:none;transform:translate3d(0,10px,0);will-change:transform,opacity;outline:none;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.45);transition:opacity .24s ease,visibility .24s ease,transform .24s ease,bottom .22s ease,background .18s ease,border-color .18s ease}',
+          'body.skip-intro-no-hud .player-panel,body.skip-intro-no-hud .player-info,body.skip-intro-no-hud .player--panel-visible .player-panel,body.skip-intro-no-hud .player--panel-visible .player-info{opacity:0 !important;visibility:hidden !important;pointer-events:none !important;transition:none !important}',
+          '.skip-intro-btn{position:absolute;right:40px;bottom:140px;display:flex;align-items:center;padding:12px 20px 14px 16px;background:rgba(16,18,24,.78);border:2px solid rgba(255,255,255,.26);border-radius:10px;color:#fff;font-size:1em;font-family:inherit;font-weight:600;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:99999;opacity:0;visibility:hidden;pointer-events:none;transform:translate3d(0,10px,0);will-change:transform,opacity;outline:none;overflow:hidden;transition:opacity .22s ease,visibility .22s ease,transform .2s ease,bottom .2s ease,background .16s ease,border-color .16s ease}',
           '.skip-intro-btn.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translate3d(0,0,0)}',
           '.skip-intro-btn.docked{bottom:225px}',
           '.skip-intro-btn.docked .si-prog{opacity:0}',
-          '.skip-intro-btn:hover,.skip-intro-btn:focus{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.78)}',
+          '.skip-intro-btn:hover,.skip-intro-btn.focus{background:rgba(255,255,255,.22);border-color:#fff;transform:translate3d(0,0,0) scale(1.04)}',
           '.skip-intro-btn .si-icon{width:20px;height:20px;flex:0 0 20px;margin-right:10px}',
           '.skip-intro-btn .si-hint{font-size:.72em;font-weight:400;opacity:.7;margin-left:12px;padding-left:12px;border-left:1px solid rgba(255,255,255,.25)}',
-          '.skip-intro-btn .si-prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.88);transform-origin:left center;transform:scaleX(1);will-change:transform;transition:transform .16s linear,opacity .2s ease;pointer-events:none}',
-          '.skip-intro-undo{position:absolute;right:40px;bottom:140px;display:flex;align-items:center;padding:11px 18px 13px 15px;background:rgba(16,18,24,.78);border:1px solid rgba(255,255,255,.26);border-radius:10px;color:#fff;font-size:.94em;font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;z-index:99998;opacity:0;visibility:hidden;pointer-events:none;overflow:hidden;transform:translate3d(0,10px,0);will-change:transform,opacity;box-shadow:0 6px 22px rgba(0,0,0,.42);transition:opacity .22s ease,visibility .22s ease,transform .22s ease,bottom .22s ease,background .18s ease,border-color .18s ease}',
+          '.skip-intro-btn .si-prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.9);transform-origin:left center;transform:scaleX(1);will-change:transform;transition:transform .26s linear,opacity .2s ease;pointer-events:none}',
+          '.skip-intro-undo{position:absolute;right:40px;bottom:140px;display:flex;align-items:center;padding:11px 18px 13px 15px;background:rgba(16,18,24,.78);border:2px solid rgba(255,255,255,.24);border-radius:10px;color:#fff;font-size:.94em;font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;z-index:99998;opacity:0;visibility:hidden;pointer-events:none;overflow:hidden;transform:translate3d(0,10px,0);will-change:transform,opacity;transition:opacity .22s ease,visibility .22s ease,transform .2s ease,bottom .2s ease,background .16s ease,border-color .16s ease}',
           '.skip-intro-undo.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translate3d(0,0,0)}',
           '.skip-intro-undo.docked{bottom:225px}',
           '.skip-intro-undo.docked .si-undo-prog{opacity:0}',
-          '.skip-intro-undo:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.72)}',
+          '.skip-intro-undo:hover,.skip-intro-undo.focus{background:rgba(255,255,255,.22);border-color:#fff;transform:translate3d(0,0,0) scale(1.04)}',
           '.skip-intro-undo .si-undo-hint{font-size:.74em;font-weight:400;opacity:.7;margin-left:10px;padding-left:10px;border-left:1px solid rgba(255,255,255,.25)}',
-          '.skip-intro-undo .si-undo-prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.82);transform-origin:left center;transform:scaleX(1);will-change:transform;transition:transform .16s linear,opacity .2s ease;pointer-events:none}',
+          '.skip-intro-undo .si-undo-prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.85);transform-origin:left center;transform:scaleX(1);will-change:transform;transition:transform .26s linear,opacity .2s ease;pointer-events:none}',
           '.skip-intro-markers{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:1;border-radius:inherit;overflow:hidden}',
           '.skip-intro-marker{position:absolute;top:0;bottom:0;min-width:3px;border-radius:2px;box-sizing:border-box}',
           '.skip-intro-marker.intro,.skip-intro-marker.recap,.skip-intro-marker.unknown{background:rgba(110,168,254,.85)}',
@@ -2202,7 +2205,7 @@
       },
 
       markSuppressed: function (code) {
-        this._suppressUntil = Date.now() + 550;
+        this._suppressUntil = Date.now() + 650;
         this._suppressCode = code || 0;
       },
 
@@ -2213,8 +2216,31 @@
           (has(S.keyMap.enter, this._suppressCode) && has(S.keyMap.enter, code));
       },
 
+      getCtrlName: function () {
+        try {
+          if (window.Lampa && Lampa.Controller && typeof Lampa.Controller.enabled === 'function') {
+            var en = Lampa.Controller.enabled();
+            return (en && en.name) ? en.name : '';
+          }
+        } catch (e) {}
+        return '';
+      },
+
+      isNoRewind: function () {
+        try {
+          var p = document.querySelector('.player-panel');
+          return !!(p && p.classList && p.classList.contains('panel--norewind'));
+        } catch (e) {}
+        return false;
+      },
+
       isPanelVisible: function () {
         if (this._shieldActive) return false;
+        try {
+          if (window.Lampa && Lampa.PlayerPanel && typeof Lampa.PlayerPanel.visibleStatus === 'function') {
+            return !!Lampa.PlayerPanel.visibleStatus();
+          }
+        } catch (e) {}
         try {
           var p = document.querySelector('.player-panel');
           if (!p || !p.classList) return false;
@@ -2229,31 +2255,183 @@
             Lampa.PlayerPanel.hide();
           }
         } catch (e) {}
+        try {
+          var p = document.querySelector('.player-panel');
+          if (p && p.classList) p.classList.remove('panel--visible');
+          var inf = document.querySelector('.player-info');
+          if (inf && inf.classList) inf.classList.remove('info--visible');
+          var pl = document.querySelector('.player');
+          if (pl && pl.classList) pl.classList.remove('player--panel-visible');
+        } catch (e) {}
+      },
+
+      bindPanelEvents: function () {
+        if (this._panelBound) return;
+        var self = this;
+        try {
+          if (window.Lampa && Lampa.PlayerPanel && Lampa.PlayerPanel.listener) {
+            this._panelBound = true;
+            Lampa.PlayerPanel.listener.follow('visible', function (e) {
+              var vis = !!(e && e.status);
+              if (self._shieldActive) {
+                if (vis) {
+                  setTimeout(function () {
+                    if (self._shieldActive) self.hidePanelNow();
+                  }, 0);
+                }
+                return;
+              }
+              if (!vis && self.getCtrlName() === 'skip_intro_btn') {
+                self.blurButton(false);
+              }
+              C.onPanelChange(vis);
+            });
+          }
+        } catch (e) {}
+      },
+
+      ensureController: function () {
+        if (this._ctrlAdded) return;
+        var self = this;
+        try {
+          if (window.Lampa && Lampa.Controller && typeof Lampa.Controller.add === 'function') {
+            this._ctrlAdded = true;
+            Lampa.Controller.add('skip_intro_btn', {
+              toggle: function () {
+                try {
+                  var sels = document.querySelectorAll('.player-panel .selector.focus');
+                  for (var i = 0; i < sels.length; i++) sels[i].classList.remove('focus');
+                } catch (e) {}
+                if (self.el) self.el.classList.remove('focus');
+                if (self.undoEl) self.undoEl.classList.remove('focus');
+                if (self.visible && self.el) self.el.classList.add('focus');
+                else if (self.undoVisible && self.undoEl) self.undoEl.classList.add('focus');
+                try {
+                  if (Lampa.PlayerPanel && typeof Lampa.PlayerPanel.reveal === 'function') {
+                    Lampa.PlayerPanel.reveal();
+                  }
+                } catch (e) {}
+              },
+              enter: function () {
+                if (self.visible && self.el && typeof self.el._skip === 'function') {
+                  self.blurButton(false);
+                  self.el._skip();
+                } else if (self.undoVisible && self.undoEl && typeof self.undoEl._undo === 'function') {
+                  self.blurButton(false);
+                  self.undoEl._undo();
+                } else {
+                  self.blurButton(true);
+                }
+              },
+              down: function () {
+                self.blurButton(true);
+              },
+              left: function () {
+                self.blurButton(true);
+              },
+              right: function () {
+                self.blurButton(true);
+              },
+              up: function () {
+                self.closePanelToPlayer();
+              },
+              back: function () {
+                self.closePanelToPlayer();
+              },
+              gone: function () {
+                if (self.el) self.el.classList.remove('focus');
+                if (self.undoEl) self.undoEl.classList.remove('focus');
+              }
+            });
+          }
+        } catch (e) {}
+      },
+
+      focusButton: function () {
+        if (!this.visible && !this.undoVisible) return false;
+        this.ensureController();
+        try {
+          if (window.Lampa && Lampa.Controller && typeof Lampa.Controller.toggle === 'function') {
+            Lampa.Controller.toggle('skip_intro_btn');
+            return true;
+          }
+        } catch (e) {}
+        return false;
+      },
+
+      blurButton: function (toPanel) {
+        if (this.el) this.el.classList.remove('focus');
+        if (this.undoEl) this.undoEl.classList.remove('focus');
+        if (this.getCtrlName() !== 'skip_intro_btn') return;
+        try {
+          if (window.Lampa && Lampa.Controller && typeof Lampa.Controller.toggle === 'function') {
+            if (toPanel && this.isPanelVisible()) {
+              Lampa.Controller.toggle(this.isNoRewind() ? 'player_panel' : 'player_rewind');
+            } else {
+              Lampa.Controller.toggle('player');
+            }
+          }
+        } catch (e) {}
+      },
+
+      closePanelToPlayer: function () {
+        if (this.el) this.el.classList.remove('focus');
+        if (this.undoEl) this.undoEl.classList.remove('focus');
+        try {
+          if (window.Lampa && Lampa.PlayerPanel && typeof Lampa.PlayerPanel.toPlayer === 'function') {
+            Lampa.PlayerPanel.toPlayer();
+            return;
+          }
+          if (window.Lampa && Lampa.Controller && typeof Lampa.Controller.toggle === 'function') {
+            Lampa.Controller.toggle('player');
+          }
+        } catch (e) {}
+        this.hidePanelNow();
       },
 
       startSkipShield: function (video) {
         this.endSkipShield();
+        this.bindPanelEvents();
         var self = this;
         this._shieldActive = true;
         this._shieldVideo = video || null;
         if (document.body && document.body.classList) document.body.classList.add('skip-intro-no-hud');
         this.hidePanelNow();
 
+        var evs = ['seeking', 'waiting', 'stalled', 'canplay', 'canplaythrough', 'seeked', 'play', 'playing'];
+        var scheduleRelease = function () {
+          if (self._shieldEndTimer) clearTimeout(self._shieldEndTimer);
+          self._shieldEndTimer = setTimeout(function () {
+            self._shieldEndTimer = null;
+            if (!self._shieldActive) return;
+            if (video && (video.seeking || (video.readyState != null && video.readyState < 3 && !video.paused))) {
+              return;
+            }
+            self.hidePanelNow();
+            var cn = self.getCtrlName();
+            if (cn === 'player_panel' || cn === 'player_rewind') {
+              try { Lampa.Controller.toggle('player'); } catch (x) {}
+            }
+            self.endSkipShield();
+          }, 1800);
+        };
+
         var onEv = function (ev) {
           if (!self._shieldActive) return;
           self.hidePanelNow();
-          if (ev && ev.type === 'playing' && (!video || !video.seeking)) {
-            if (self._shieldEndTimer) clearTimeout(self._shieldEndTimer);
-            self._shieldEndTimer = setTimeout(function () {
-              self.hidePanelNow();
-              self.endSkipShield();
-            }, 500);
+          var tp = ev ? ev.type : '';
+          if (tp === 'seeking' || tp === 'waiting' || tp === 'stalled') {
+            if (self._shieldEndTimer) { clearTimeout(self._shieldEndTimer); self._shieldEndTimer = null; }
+            return;
+          }
+          if ((tp === 'playing' || tp === 'canplaythrough' || tp === 'seeked') &&
+            (!video || (!video.seeking && !video.paused && (video.readyState == null || video.readyState >= 3)))) {
+            scheduleRelease();
           }
         };
         this._shieldHandler = onEv;
 
         if (video) {
-          var evs = ['seeking', 'waiting', 'stalled', 'canplay', 'seeked', 'playing'];
           for (var i = 0; i < evs.length; i++) {
             try { video.addEventListener(evs[i], onEv); } catch (e) {}
           }
@@ -2261,7 +2439,7 @@
         this._shieldTimer = setTimeout(function () {
           self.hidePanelNow();
           self.endSkipShield();
-        }, 6000);
+        }, 20000);
       },
 
       endSkipShield: function () {
@@ -2270,7 +2448,7 @@
         if (this._shieldTimer) { clearTimeout(this._shieldTimer); this._shieldTimer = null; }
         if (this._shieldEndTimer) { clearTimeout(this._shieldEndTimer); this._shieldEndTimer = null; }
         if (this._shieldVideo && this._shieldHandler) {
-          var evs = ['seeking', 'waiting', 'stalled', 'canplay', 'seeked', 'playing'];
+          var evs = ['seeking', 'waiting', 'stalled', 'canplay', 'canplaythrough', 'seeked', 'play', 'playing'];
           for (var i = 0; i < evs.length; i++) {
             try { this._shieldVideo.removeEventListener(evs[i], this._shieldHandler); } catch (e) {}
           }
@@ -2300,6 +2478,11 @@
       setUndoProgress: function (ratio) {
         var sc = 'scaleX(' + Math.max(0, Math.min(1, ratio)).toFixed(4) + ')';
         if (this.undoProg) this.undoProg.style.transform = sc;
+      },
+
+      isUpKey: function (code, ev) {
+        if (code === 38 || code === 19) return true;
+        return !!(ev && (ev.key === 'ArrowUp' || ev.code === 'ArrowUp'));
       },
 
       isSkipKey: function (code, ev) {
@@ -2337,6 +2520,8 @@
         if (this.el) return;
         var self = this;
         this.css();
+        this.bindPanelEvents();
+        this.ensureController();
 
         function stopEv(ev) {
           if (!ev) return;
@@ -2411,11 +2596,22 @@
             return true;
           }
 
-          if (self._shieldActive && !isUp) {
-            self.endSkipShield();
+          if (!self._shieldActive && !self.visible && !self.undoVisible) {
+            return false;
           }
 
           if (self.isPanelVisible()) {
+            var ctrl = self.getCtrlName();
+            if (ctrl === 'skip_intro_btn') return false;
+            if ((self.visible || self.undoVisible) && self.isUpKey(code, ev) &&
+              (ctrl === 'player_rewind' || (ctrl === 'player_panel' && self.isNoRewind()))) {
+              stopEv(ev);
+              if (!isUp) {
+                self.markSuppressed(code);
+                self.focusButton();
+              }
+              return true;
+            }
             return false;
           }
 
@@ -2445,6 +2641,10 @@
               }
               return true;
             }
+          }
+
+          if (self._shieldActive && !isUp) {
+            self.endSkipShield();
           }
           return false;
         }
@@ -2499,7 +2699,7 @@
           var self = this, elapsed = 0, lastT = Date.now(), durMs = S.briefSec() * 1000;
           this._briefIv = setInterval(function () {
             var now = Date.now();
-            var dt = Math.min(300, now - lastT);
+            var dt = Math.min(400, now - lastT);
             lastT = now;
             if (self.isPanelVisible()) {
               self.setDocked(true);
@@ -2512,7 +2712,7 @@
             var rem = Math.max(0, 1 - elapsed / durMs);
             self.setProgress(rem);
             if (rem <= 0) self.hide();
-          }, 120);
+          }, 250);
         }
       },
 
@@ -2549,15 +2749,21 @@
         this.setDocked(this.isPanelVisible());
         this.el.classList.add('visible');
 
-        var self = this, t0 = Date.now(), durMs = 4000;
+        var self = this, elapsed = 0, lastT = Date.now(), durMs = 4000;
         this._cdIv = setInterval(function () {
-          var rem = Math.max(0, 1 - (Date.now() - t0) / durMs);
+          var now = Date.now();
+          var dt = Math.min(400, now - lastT);
+          lastT = now;
+          var v = C.video;
+          if (v && (v.paused || v.seeking || (v.readyState != null && v.readyState < 3))) return;
+          elapsed += dt;
+          var rem = Math.max(0, 1 - elapsed / durMs);
           self.setProgress(rem);
           if (rem <= 0) {
             self.stopTimers();
             if (self.el && typeof self.el._onSkip === 'function') self.el._onSkip();
           }
-        }, 120);
+        }, 250);
       },
 
       showUndo: function (fromSec, onUndo) {
@@ -2576,7 +2782,7 @@
         var self = this, elapsed = 0, lastT = Date.now(), durMs = S.briefSec() * 1000;
         this._undoIv = setInterval(function () {
           var now = Date.now();
-          var dt = Math.min(300, now - lastT);
+          var dt = Math.min(400, now - lastT);
           lastT = now;
           if (self.isPanelVisible()) {
             self.setDocked(true);
@@ -2589,13 +2795,31 @@
           var rem = Math.max(0, 1 - elapsed / durMs);
           self.setUndoProgress(rem);
           if (rem <= 0) self.hideUndo();
-        }, 120);
+        }, 250);
+      },
+
+      showUndoDocked: function (fromSec, onUndo) {
+        if (!S.undoEnabled()) return;
+        this.create();
+        this.hide();
+        this.hideUndo();
+        this.undoText.textContent = 'Вернуться к ' + fmtTime(fromSec);
+        this.undoHint.textContent = 'OK';
+        this.undoEl._onUndo = onUndo || null;
+        this.setUndoProgress(1);
+        this.attach();
+        this.undoVisible = true;
+        this.setDocked(true);
+        this.undoEl.classList.add('visible');
       },
 
       hideUndo: function () {
         if (this._undoIv) { clearInterval(this._undoIv); this._undoIv = null; }
         this.undoVisible = false;
-        if (this.undoEl) this.undoEl.classList.remove('visible');
+        if (this.undoEl) this.undoEl.classList.remove('visible', 'focus');
+        if (!this.visible && this.getCtrlName() === 'skip_intro_btn') {
+          this.blurButton(true);
+        }
       },
 
       stopTimers: function () {
@@ -2606,7 +2830,10 @@
       hide: function () {
         this.stopTimers();
         this.visible = false;
-        if (this.el) this.el.classList.remove('visible');
+        if (this.el) this.el.classList.remove('visible', 'focus');
+        if (!this.undoVisible && this.getCtrlName() === 'skip_intro_btn') {
+          this.blurButton(true);
+        }
       },
 
       findTimelineBar: function () {
@@ -2683,11 +2910,18 @@
       resolve: function (payload) {
         var r = {
           season: null, episode: null, tvId: null, tmdbId: null, imdbId: null,
-          cardId: null, cardTv: false, tvMarks: 0, title: '', subs: [], rawSegments: null,
+          cardId: null, cardTv: false, tvMarks: 0, movieMarks: 0, title: '', subs: [], rawSegments: null,
           originalLanguage: '', originCountry: [], originalName: '', genreIds: []
         };
         var seen = [];
         var cands = [];
+
+        try {
+          if (window.Lampa && Lampa.Player && typeof Lampa.Player.playdata === 'function') {
+            var pd = Lampa.Player.playdata();
+            if (pd && typeof pd === 'object') cands.push(pd);
+          }
+        } catch (e) {}
 
         try {
           if (window.Lampa && Lampa.Player) {
@@ -2718,8 +2952,8 @@
 
         for (var i = 0; i < cands.length; i++) this.scan(cands[i], 0, r, seen);
 
-        var hasEp = r.season != null && r.episode != null;
-        var isTv = hasEp || r.tvMarks > 0 || r.cardTv;
+        var hasEp = r.season != null && r.episode != null && r.season >= 1 && r.episode >= 1;
+        var isTv = hasEp || (r.tvMarks > 0 && r.movieMarks === 0) || (r.cardTv && r.movieMarks === 0);
         var isMovie = !isTv;
 
         var tmdb = isTv
@@ -2758,8 +2992,8 @@
           return;
         }
 
-        if (r.season == null) { var s = toInt(node.season != null ? node.season : node.season_number); if (s != null) r.season = s; }
-        if (r.episode == null) { var ep = toInt(node.episode != null ? node.episode : node.episode_number); if (ep != null) r.episode = ep; }
+        if (r.season == null) { var s = toInt(node.season != null ? node.season : node.season_number); if (s != null && s >= 1) r.season = s; }
+        if (r.episode == null) { var ep = toInt(node.episode != null ? node.episode : node.episode_number); if (ep != null && ep >= 1) r.episode = ep; }
         if (r.tvId == null && node.tv_id != null) { var tv = toInt(node.tv_id); if (tv != null) r.tvId = tv; }
         if (r.tmdbId == null && node.tmdb_id != null) { var tm = toInt(node.tmdb_id); if (tm != null) r.tmdbId = tm; }
         if (r.imdbId == null && typeof node.imdb_id === 'string' && node.imdb_id.indexOf('tt') === 0) r.imdbId = node.imdb_id;
@@ -2768,6 +3002,7 @@
         if (node.number_of_seasons != null && toInt(node.number_of_seasons) > 0) r.tvMarks++;
         if (node.first_air_date || node.original_name || node.last_episode_to_air || node.next_episode_to_air) r.tvMarks++;
         if (node.seasons && Array.isArray(node.seasons) && node.seasons.length) r.tvMarks++;
+        if (node.release_date || node.original_title) r.movieMarks++;
 
         var epLike = node.episode_number != null || node.season_number != null || node.still_path != null;
         if (r.cardId == null && node.id != null && !node.url && !epLike &&
@@ -2825,8 +3060,8 @@
     var C = {
       video: null, src: '', meta: null, metaKey: '', payload: null,
       rawDbSegs: [], subSegs: [], payloadSegs: [], segs: [], skippedHistory: [],
-      dismissed: {}, briefShown: {}, activeKey: null,
-      onTime: null, onDur: null, activeMode: null,
+      dismissed: {}, briefShown: {}, activeKey: null, lastUndo: null,
+      onTime: null, onDur: null, activeMode: null, playerActive: false,
       subsTried: false, fetchedDur: 0, _fetchGen: 0, _fetchTimer: null, _durTimer: null,
 
       metaSig: function (m) {
@@ -2846,16 +3081,25 @@
 
         try {
           if (Lampa.Player && Lampa.Player.listener) {
-            Lampa.Player.listener.follow('start', function (e) { self.payload = e; log('Player.start'); });
-            Lampa.Player.listener.follow('destroy', function () { log('Player.destroy'); self.reset(); });
+            Lampa.Player.listener.follow('start', function (e) {
+              self.playerActive = true;
+              self.payload = e;
+              UI.bindPanelEvents();
+              log('Player.start');
+            });
+            Lampa.Player.listener.follow('destroy', function () {
+              self.playerActive = false;
+              log('Player.destroy');
+              self.reset();
+            });
           }
         } catch (e) {}
         try {
           if (Lampa.Listener) {
             Lampa.Listener.follow('player', function (e) {
               if (!e || typeof e !== 'object') return;
-              if (e.type === 'start') { self.payload = e.data || e; }
-              else if (e.type === 'destroy') { self.reset(); }
+              if (e.type === 'start') { self.playerActive = true; self.payload = e.data || e; UI.bindPanelEvents(); }
+              else if (e.type === 'destroy') { self.playerActive = false; self.reset(); }
             });
           }
         } catch (e) {}
@@ -2883,7 +3127,7 @@
         this.video = null; this.onTime = null; this.onDur = null; this.activeMode = null;
         this.src = ''; this.meta = null; this.metaKey = ''; this.payload = null;
         this.rawDbSegs = []; this.subSegs = []; this.payloadSegs = []; this.segs = []; this.skippedHistory = [];
-        this.dismissed = {}; this.briefShown = {}; this.activeKey = null;
+        this.dismissed = {}; this.briefShown = {}; this.activeKey = null; this.lastUndo = null;
         this.subsTried = false; this.fetchedDur = 0;
         UI.endSkipShield();
         UI.hide();
@@ -2891,9 +3135,33 @@
         UI.renderTimeline([], 0);
       },
 
+      onPanelChange: function (panelOpen) {
+        if (!this.video) return;
+        if (UI.visible || UI.undoVisible) UI.setDocked(panelOpen);
+        if (panelOpen) {
+          this.check();
+          if (!UI.visible && !UI.undoVisible && this.lastUndo && Date.now() < this.lastUndo.expiresAt && S.undoEnabled()) {
+            var self = this;
+            var u = this.lastUndo;
+            UI.showUndoDocked(u.fromTime, function () { self.doUndo(u.fromTime); });
+          }
+        } else {
+          if (UI.visible && this.activeMode === 'docked') {
+            UI.hide();
+            this.activeMode = null;
+          }
+          if (UI.undoVisible && !UI._undoIv) {
+            UI.hideUndo();
+          }
+        }
+      },
+
       tick: function () {
         try {
           if (!S.enabled()) { if (this.video) this.reset(); return; }
+          if (!this.playerActive && !this.video) {
+            if (!document.querySelector('.player')) return;
+          }
 
           var v = document.querySelector('.player video');
           if (!v && this.video) {
@@ -2927,7 +3195,6 @@
           }
 
           if (this.video) {
-            UI.attach();
             var dur = this.validDur(v);
             if (dur > 0 && this.fetchedDur > 0 && Math.abs(dur - this.fetchedDur) > 30) {
               this.scheduleFetch(v, 500);
@@ -2973,11 +3240,12 @@
         }
         this.video = v; this.src = src || '';
         this.rawDbSegs = []; this.subSegs = []; this.payloadSegs = []; this.segs = []; this.skippedHistory = [];
-        this.dismissed = {}; this.briefShown = {}; this.activeKey = null; this.activeMode = null;
+        this.dismissed = {}; this.briefShown = {}; this.activeKey = null; this.activeMode = null; this.lastUndo = null;
         this.subsTried = false; this.fetchedDur = 0;
         UI.endSkipShield();
         UI.hide();
         UI.hideUndo();
+        UI.bindPanelEvents();
 
         var meta = Meta.resolve(this.payload);
         this.meta = meta;
@@ -2992,7 +3260,7 @@
 
         var self = this;
         this._lastCheck = 0;
-        this.onTime = function () { var n = Date.now(); if (n - self._lastCheck < 200) return; self._lastCheck = n; self.check(); };
+        this.onTime = function () { var n = Date.now(); if (n - self._lastCheck < 250) return; self._lastCheck = n; self.check(); };
         this.onDur = function () {
           if (self.video !== v) return;
           if (self._durTimer) clearTimeout(self._durTimer);
@@ -3102,6 +3370,7 @@
 
         this.segs = Pipeline.build(combined, chData, dur, this.skippedHistory);
         UI.renderTimeline(this.segs, dur);
+        this.check();
         log('сегменты:', this.segs.map(function (seg) {
           return seg.type + ' ' + rnd(seg.start) + '-' + rnd(seg.end) + 's [' + seg.source + ']';
         }).join(', ') || 'нет');
@@ -3123,6 +3392,10 @@
 
         for (var i = 0; i < this.segs.length; i++) {
           var s = this.segs[i];
+          var sk = s.type + ':' + rnd(s.start) + ':' + rnd(s.end);
+          if (t < s.start - 5 && this.briefShown[sk]) {
+            delete this.briefShown[sk];
+          }
           if (!s.skipped && t >= s.start && t < s.end - 1 && S.typeOn(s.type)) {
             seg = s;
             break;
@@ -3154,7 +3427,8 @@
         var remRatio = Math.max(0, Math.min(1, (seg.end - t) / segSpan));
         var self = this;
         var label = LABELS[seg.type] || LABELS.unknown;
-        if (seg.reachesEnd && seg.isEnding && S.nextOnCredits() && this.hasNextEpisode()) {
+        var isSeries = !(this.meta && this.meta.isMovie);
+        if (isSeries && seg.reachesEnd && seg.isEnding && S.nextOnCredits() && this.hasNextEpisode()) {
           label = 'Следующая серия';
         }
 
@@ -3217,6 +3491,16 @@
         return false;
       },
 
+      doUndo: function (fromTime) {
+        if (!this.video) return;
+        var panelVis = UI.isPanelVisible();
+        this.lastUndo = null;
+        UI.hideUndo();
+        if (!panelVis) UI.startSkipShield(this.video);
+        try { this.video.currentTime = fromTime; } catch (e) {}
+        log('откат к', rnd(fromTime) + 's');
+      },
+
       performSkip: function (seg) {
         if (!this.video) return;
         var self = this;
@@ -3228,7 +3512,8 @@
         this.activeMode = null;
         UI.hide();
 
-        if (seg.reachesEnd && seg.isEnding && S.nextOnCredits() && this.hasNextEpisode()) {
+        var isSeries = !(this.meta && this.meta.isMovie);
+        if (isSeries && seg.reachesEnd && seg.isEnding && S.nextOnCredits() && this.hasNextEpisode()) {
           try {
             if (Lampa.PlayerPlaylist && typeof Lampa.PlayerPlaylist.next === 'function') {
               log('титры до конца -> следующая серия');
@@ -3249,14 +3534,8 @@
         try { this.video.currentTime = target; } catch (e) {}
         log('пропущено:', seg.type, rnd(fromTime) + 's -> ' + rnd(target) + 's [' + seg.source + ']');
 
-        UI.showUndo(fromTime, function () {
-          if (!self.video) return;
-          var panelVis = UI.isPanelVisible();
-          if (!panelVis) UI.startSkipShield(self.video);
-          try { self.video.currentTime = fromTime; } catch (e) {}
-          UI.hideUndo();
-          log('откат к', rnd(fromTime) + 's');
-        });
+        this.lastUndo = { fromTime: fromTime, targetTime: target, expiresAt: Date.now() + 60000 };
+        UI.showUndo(fromTime, function () { self.doUndo(fromTime); });
       },
 
       dump: function () {
