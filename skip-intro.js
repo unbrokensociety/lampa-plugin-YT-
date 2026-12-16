@@ -5,7 +5,7 @@
   window.__skipIntroV4Loaded = true;
   window.__skipIntroV3Loaded = true;
   window.__skipIntroLoaded = true;
-  window.__skipIntroVersion = '4.12';
+  window.__skipIntroVersion = '4.14';
 
   try {
 
@@ -1646,7 +1646,7 @@
                   if (hasSegs) log('база ' + res.name + ':', res.segments.length, 'сегм.');
                   finished++;
                   if (!settled && finished < tasks.length && hasSegs && typeof onPartial === 'function' && !partialTimer) {
-                    partialTimer = setTimeout(emitPartial, 220);
+                    partialTimer = setTimeout(emitPartial, 750);
                   }
                   if (finished >= tasks.length) finish();
                 }, function () {
@@ -2221,6 +2221,7 @@
       },
 
       isMenuFocused: function () {
+        if (!this.isPanelVisible()) return false;
         var cn = this.getCtrlName();
         return cn === 'player_panel' || cn === 'player_rewind' || cn === 'player_footer' || cn === 'skip_intro_btn';
       },
@@ -2477,9 +2478,23 @@
           if (!self.visible && !self.undoVisible) return false;
 
           var ctrl = self.getCtrlName();
-          if (ctrl === 'skip_intro_btn') return false;
+          var panelVis = self.isPanelVisible();
 
-          if (ctrl === 'player_panel' || ctrl === 'player_rewind' || ctrl === 'player_footer') {
+          if (ctrl === 'skip_intro_btn') {
+            if (self.isOkKey(code, ev) || self.isSkipKey(code, ev)) {
+              stopEv(ev);
+              if (!isUp) {
+                self.markSuppressed(code, 550);
+                self.blurButton(false);
+                if (self.visible) b._skip();
+                else if (self.undoVisible) u._undo();
+              }
+              return true;
+            }
+            return false;
+          }
+
+          if (panelVis && (ctrl === 'player_panel' || ctrl === 'player_rewind' || ctrl === 'player_footer')) {
             if (self.isUpKey(code, ev) &&
               (ctrl === 'player_rewind' || (ctrl === 'player_panel' && self.isNoRewind()))) {
               stopEv(ev);
@@ -2510,6 +2525,7 @@
               return true;
             }
           } else if (self.undoVisible) {
+            if (Date.now() < (self._undoReadyAt || 0)) { stopEv(ev); return true; }
             if (self.isOkKey(code, ev) || self.isSkipKey(code, ev) || self.isCancelKey(code, ev)) {
               stopEv(ev);
               if (!isUp) {
@@ -2557,7 +2573,17 @@
         if (this._autoTm) { clearTimeout(this._autoTm); this._autoTm = null; }
       },
 
-      show: function (label, brief, onSkip) {
+      startBriefTimer: function (onDone) {
+        if (this._briefTm) { clearTimeout(this._briefTm); this._briefTm = null; }
+        var self = this;
+        this._briefTm = setTimeout(function () {
+          self._briefTm = null;
+          if (typeof onDone === 'function') onDone();
+          if (!self.isMenuFocused()) self.hide();
+        }, S.briefSec() * 1000);
+      },
+
+      show: function (label, brief, onSkip, onBriefDone) {
         this.create();
         this.hideUndo();
         this.stopTimers();
@@ -2573,11 +2599,7 @@
         this.el.classList.add('visible');
 
         if (brief) {
-          var self = this;
-          this._briefTm = setTimeout(function () {
-            self._briefTm = null;
-            if (!self.isMenuFocused()) self.hide();
-          }, S.briefSec() * 1000);
+          this.startBriefTimer(onBriefDone);
         }
       },
 
@@ -2629,6 +2651,7 @@
         this.undoHint.textContent = 'OK';
         this.undoEl._onUndo = onUndo || null;
         this.attach();
+        this._undoReadyAt = Date.now() + 900;
         this.undoVisible = true;
         this.setDocked(this.isPanelVisible());
         this.undoEl.classList.add('visible');
@@ -2988,7 +3011,7 @@
         this.video = null; this.onTime = null; this.onDur = null; this.activeMode = null;
         this.src = ''; this.meta = null; this.metaKey = ''; this.payload = null;
         this.rawDbSegs = []; this.subSegs = []; this.payloadSegs = []; this.segs = []; this.skippedHistory = [];
-        this.dismissed = {}; this.briefShown = {}; this.activeKey = null; this.lastUndo = null;
+        this.dismissed = {}; this.briefShown = {}; this.activeKey = null; this.activeSeg = null; this.lastUndo = null;
         this.subsTried = false; this.fetchedDur = 0; this._lastTimeMs = 0;
         UI.hide();
         UI.hideUndo();
@@ -3013,6 +3036,24 @@
           if (UI.visible && this.activeMode === 'docked') {
             UI.hide();
             this.activeMode = null;
+          } else if (UI.visible && this.activeMode === 'panel_wait') {
+            var self2 = this;
+            var seg = this.activeSeg;
+            var key = this.activeKey;
+            var mode = seg ? this.modeFor(seg) : 'brief';
+            UI.setDocked(false);
+            if (mode === 'full') {
+              this.activeMode = 'full';
+            } else if (mode === 'auto' && key && !this.dismissed[key] && seg) {
+              this.activeMode = 'auto';
+              UI.showAuto(UI.label ? UI.label.textContent : LABELS.intro,
+                function () { self2.performSkipCurrent(); },
+                function () { self2.dismissed[key] = true; self2.activeKey = null; self2.activeSeg = null; self2.activeMode = null; UI.hide(); }
+              );
+            } else {
+              this.activeMode = 'brief';
+              UI.startBriefTimer(function () { if (key) self2.briefShown[key] = true; });
+            }
           }
           if (UI.undoVisible && UI._undoDockedOnly) {
             UI.hideUndo();
@@ -3098,7 +3139,7 @@
         }
         this.video = v; this.src = src || '';
         this.rawDbSegs = []; this.subSegs = []; this.payloadSegs = []; this.segs = []; this.skippedHistory = [];
-        this.dismissed = {}; this.briefShown = {}; this.activeKey = null; this.activeMode = null; this.lastUndo = null;
+        this.dismissed = {}; this.briefShown = {}; this.activeKey = null; this.activeSeg = null; this.activeMode = null; this.lastUndo = null;
         this.subsTried = false; this.fetchedDur = 0; this._lastTimeMs = 0;
         UI.hide();
         UI.hideUndo();
@@ -3243,8 +3284,23 @@
         return seg.isEnding ? S.modeCredits() : S.modeIntro();
       },
 
-      check: function () {
+      performSkipCurrent: function () {
         if (!this.video) return;
+        var t = this.video.currentTime;
+        var seg = null;
+        for (var i = 0; i < this.segs.length; i++) {
+          var s = this.segs[i];
+          if (!s.skipped && t >= s.start - 1 && t < s.end - 0.5 && S.typeOn(s.type)) {
+            seg = s;
+            break;
+          }
+        }
+        if (!seg) seg = this.activeSeg;
+        if (seg) this.performSkip(seg);
+      },
+
+      check: function () {
+        if (!this.video || this.video.seeking) return;
         var panelOpen = UI.isPanelVisible();
         if (UI.visible || UI.undoVisible) UI.setDocked(panelOpen);
         if (!this.segs.length) return;
@@ -3267,6 +3323,7 @@
         if (!seg || seg.end - t < 1.5) {
           if (this.activeKey !== null || UI.visible) {
             this.activeKey = null;
+            this.activeSeg = null;
             this.activeMode = null;
             UI.hide();
           }
@@ -3275,7 +3332,12 @@
 
         var mode = this.modeFor(seg);
         if (mode === 'off') {
-          if (this.activeKey !== null || UI.visible) { this.activeKey = null; this.activeMode = null; UI.hide(); }
+          if (this.activeKey !== null || UI.visible) {
+            this.activeKey = null;
+            this.activeSeg = null;
+            this.activeMode = null;
+            UI.hide();
+          }
           return;
         }
 
@@ -3285,24 +3347,31 @@
         }
 
         var key = seg.type + ':' + rnd(seg.start) + ':' + rnd(seg.end);
-        var segSpan = Math.max(1, seg.end - seg.start);
-        var remRatio = Math.max(0, Math.min(1, (seg.end - t) / segSpan));
         var self = this;
         var label = LABELS[seg.type] || LABELS.unknown;
         var isSeries = !(this.meta && this.meta.isMovie);
         if (isSeries && seg.reachesEnd && seg.isEnding && S.nextOnCredits() && this.hasNextEpisode()) {
           label = 'Следующая серия';
         }
+        this.activeSeg = seg;
 
         if (key === this.activeKey) {
           if (UI.visible) {
             if (this.activeMode === 'docked' && !panelOpen) {
               UI.hide();
               this.activeMode = null;
+            } else if (this.activeMode === 'panel_wait' && !panelOpen) {
+              UI.setDocked(false);
+              if (mode === 'full') {
+                this.activeMode = 'full';
+              } else {
+                this.activeMode = 'brief';
+                UI.startBriefTimer(function () { self.briefShown[key] = true; });
+              }
             }
           } else if (panelOpen) {
             this.activeMode = 'docked';
-            UI.showDocked(label, function () { self.performSkip(seg); });
+            UI.showDocked(label, function () { self.performSkipCurrent(); });
           }
           return;
         }
@@ -3311,7 +3380,7 @@
           if (panelOpen && !UI.visible) {
             this.activeKey = key;
             this.activeMode = 'docked';
-            UI.showDocked(label, function () { self.performSkip(seg); });
+            UI.showDocked(label, function () { self.performSkipCurrent(); });
           }
           return;
         }
@@ -3320,17 +3389,17 @@
         if (mode === 'auto' && !this.dismissed[key] && !panelOpen) {
           this.activeMode = 'auto';
           UI.showAuto(label,
-            function () { self.performSkip(seg); },
-            function () { self.dismissed[key] = true; self.activeKey = null; self.activeMode = null; UI.hide(); }
+            function () { self.performSkipCurrent(); },
+            function () { self.dismissed[key] = true; self.activeKey = null; self.activeSeg = null; self.activeMode = null; UI.hide(); }
           );
         } else if (panelOpen) {
-          this.activeMode = 'docked';
-          if (mode === 'brief') this.briefShown[key] = true;
-          UI.showDocked(label, function () { self.performSkip(seg); });
+          this.activeMode = 'panel_wait';
+          UI.showDocked(label, function () { self.performSkipCurrent(); });
         } else {
           this.activeMode = mode === 'brief' ? 'brief' : 'full';
-          if (mode === 'brief') this.briefShown[key] = true;
-          UI.show(label, mode === 'brief', function () { self.performSkip(seg); });
+          UI.show(label, mode === 'brief', function () { self.performSkipCurrent(); }, function () {
+            self.briefShown[key] = true;
+          });
         }
       },
 
@@ -3366,6 +3435,7 @@
         seg.skipped = true;
         this.skippedHistory.push({ type: seg.type, start: seg.start, end: seg.end });
         this.activeKey = null;
+        this.activeSeg = null;
         this.activeMode = null;
         UI.hide();
 
@@ -3428,3 +3498,4 @@
     try { console.error('[SkipIntro] ошибка:', e); } catch (e2) {}
   }
 })();
+                
