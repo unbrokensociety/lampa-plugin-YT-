@@ -5,7 +5,7 @@
   window.__skipIntroV4Loaded = true;
   window.__skipIntroV3Loaded = true;
   window.__skipIntroLoaded = true;
-  window.__skipIntroVersion = '4.2';
+  window.__skipIntroVersion = '4.3';
 
   try {
 
@@ -350,6 +350,26 @@
         try {
           localStorage.setItem('skipv4_' + key, JSON.stringify(rec));
         } catch (e) {}
+      },
+
+      prune: function () {
+        try {
+          var now = Date.now();
+          var keys = [];
+          for (var i = 0; i < localStorage.length; i++) {
+            var k = localStorage.key(i);
+            if (k && k.indexOf('skipv4_') === 0) keys.push(k);
+          }
+          for (var j = 0; j < keys.length; j++) {
+            try {
+              var raw = localStorage.getItem(keys[j]);
+              var p = raw ? JSON.parse(raw) : null;
+              if (!p || (p.exp && now >= p.exp)) localStorage.removeItem(keys[j]);
+            } catch (e2) {
+              localStorage.removeItem(keys[j]);
+            }
+          }
+        } catch (e) {}
       }
     };
 
@@ -371,7 +391,7 @@
           var done = false;
           var x = new XMLHttpRequest();
           var method = opts.method || 'GET';
-          var timeout = opts.timeout || 6000;
+          var timeout = opts.timeout || 4500;
           var timer = setTimeout(function () {
             if (done) return;
             done = true;
@@ -432,7 +452,7 @@
           }
           var done = false;
           var net = new Lampa.Reguest();
-          var timeout = opts.timeout || 6000;
+          var timeout = opts.timeout || 4500;
           var timer = setTimeout(function () {
             if (done) return;
             done = true;
@@ -541,6 +561,7 @@
     };
 
     var TMDB = {
+      _inflight: {},
       apiUrl: function (path) {
         try {
           if (window.Lampa && Lampa.TMDB && typeof Lampa.TMDB.api === 'function') {
@@ -562,13 +583,18 @@
         var ck = 'imdb_' + (isMovie ? 'm_' : 't_') + tmdbId;
         var cached = Cache.get(ck);
         if (cached !== null) return Promise.resolve(cached || null);
+        if (this._inflight[ck]) return this._inflight[ck];
 
+        var self = this;
         var path = (isMovie ? 'movie/' : 'tv/') + tmdbId + '/external_ids';
-        return Net.getJson(this.apiUrl(path)).then(function (j) {
+        var p = Net.getJson(this.apiUrl(path)).then(function (j) {
+          delete self._inflight[ck];
           var id = (j && typeof j.imdb_id === 'string' && j.imdb_id.indexOf('tt') === 0) ? j.imdb_id : '';
           Cache.set(ck, id, id ? Cache.ttlHit : Cache.ttlMiss);
           return id || null;
-        }).catch(function () { return null; });
+        }).catch(function () { delete self._inflight[ck]; return null; });
+        this._inflight[ck] = p;
+        return p;
       },
 
       getTmdbId: function (imdbId, isMovie) {
@@ -591,8 +617,11 @@
         var ck = 'tvinfo2_' + tmdbId;
         var cached = Cache.get(ck);
         if (cached !== null) return Promise.resolve(cached);
+        if (this._inflight[ck]) return this._inflight[ck];
 
-        return Net.getJson(this.apiUrl('tv/' + tmdbId)).then(function (j) {
+        var self = this;
+        var p = Net.getJson(this.apiUrl('tv/' + tmdbId)).then(function (j) {
+          delete self._inflight[ck];
           if (!j || typeof j !== 'object') return null;
           var seasons = [];
           if (Array.isArray(j.seasons)) {
@@ -618,7 +647,9 @@
           };
           Cache.set(ck, slim, Cache.ttlHit);
           return slim;
-        }).catch(function () { return null; });
+        }).catch(function () { delete self._inflight[ck]; return null; });
+        this._inflight[ck] = p;
+        return p;
       },
 
       absEpisode: function (tmdbId, season, episode) {
@@ -640,17 +671,26 @@
     };
 
     var ARM = {
+      _inflight: {},
       resolve: function (imdbId, season, episode, targetField) {
         if (!imdbId) return Promise.resolve(null);
         var ck = 'arm_' + imdbId;
         var cached = Cache.get(ck);
-        var p = cached !== null
-          ? Promise.resolve(cached)
-          : Net.getJson('https://arm.haglund.dev/api/v2/imdb?id=' + encodeURIComponent(imdbId)).then(function (arr) {
-              var out = Array.isArray(arr) ? arr : [];
-              Cache.set(ck, out, out.length ? Cache.ttlHit : Cache.ttlMiss);
-              return out;
-            }).catch(function () { return []; });
+        var p;
+        if (cached !== null) {
+          p = Promise.resolve(cached);
+        } else if (this._inflight[ck]) {
+          p = this._inflight[ck];
+        } else {
+          var self = this;
+          p = Net.getJson('https://arm.haglund.dev/api/v2/imdb?id=' + encodeURIComponent(imdbId)).then(function (arr) {
+            delete self._inflight[ck];
+            var out = Array.isArray(arr) ? arr : [];
+            Cache.set(ck, out, out.length ? Cache.ttlHit : Cache.ttlMiss);
+            return out;
+          }).catch(function () { delete self._inflight[ck]; return []; });
+          this._inflight[ck] = p;
+        }
 
         return p.then(function (arr) {
           if (!arr || !arr.length) return null;
@@ -748,9 +788,17 @@
       ],
       ZH_NUMS: '\u4e00\u4e8c\u4e09\u56db\u4e94\u516d\u4e03\u516b\u4e5d\u5341',
 
-      originInfo: function (tmdbId) {
-        if (tmdbId == null) return Promise.resolve(null);
-        return TMDB.getTvInfo(tmdbId).then(function (info) {
+      originInfo: function (meta) {
+        if (!meta || meta.tmdbId == null) return Promise.resolve(null);
+        if (meta.originalLanguage || (meta.originCountry && meta.originCountry.length)) {
+          var knownCn = meta.originalLanguage === 'zh' || has(meta.originCountry, 'CN');
+          if (!knownCn) return Promise.resolve(null);
+          if (meta.originalName) {
+            var knownAnim = meta.genreIds && meta.genreIds.length ? has(meta.genreIds, 16) : null;
+            if (knownAnim !== null) return Promise.resolve({ title: meta.originalName, isAnim: knownAnim });
+          }
+        }
+        return TMDB.getTvInfo(meta.tmdbId).then(function (info) {
           if (!info || !info.original_name) return null;
           var isCn = info.original_language === 'zh' || has(info.origin_country, 'CN');
           if (!isCn) return null;
@@ -892,12 +940,13 @@
           var segs = [];
           var maxSig = 0;
           if (j) {
-            var pairs = [['intro', 'intro'], ['recap', 'recap'], ['outro', 'credits']];
+            var pairs = [['intro', 'intro'], ['recap', 'recap'], ['outro', 'credits'], ['credits', 'credits']];
             for (var i = 0; i < pairs.length; i++) {
               var obj = j[pairs[i][0]];
               if (!obj) continue;
               var a = obj.start_sec != null ? obj.start_sec : (obj.start_ms != null ? obj.start_ms / 1000 : NaN);
               var b = obj.end_sec != null ? obj.end_sec : (obj.end_ms != null ? obj.end_ms / 1000 : NaN);
+              if (isNaN(b) && pairs[i][1] === 'credits' && !isNaN(a)) b = OPEN_END;
               pushSeg(segs, a, b, pairs[i][1], 100, 'IntroDB', 'skip');
               var sub = toNum(obj.submission_count); if (isNaN(sub)) sub = 1;
               var conf = toNum(obj.confidence); if (isNaN(conf)) conf = 0.5;
@@ -924,12 +973,13 @@
           var sumConf = 0, cnt = 0;
           var box = j && j.segments;
           if (box) {
-            var pairs = [['intro', 'intro'], ['recap', 'recap'], ['outro', 'credits']];
+            var pairs = [['intro', 'intro'], ['recap', 'recap'], ['outro', 'credits'], ['credits', 'credits']];
             for (var i = 0; i < pairs.length; i++) {
               var obj = box[pairs[i][0]];
               if (!obj) continue;
-              var a = obj.start_ms != null ? obj.start_ms / 1000 : NaN;
-              var b = obj.end_ms != null ? obj.end_ms / 1000 : NaN;
+              var a = obj.start_ms != null ? obj.start_ms / 1000 : (obj.start_sec != null ? obj.start_sec : NaN);
+              var b = obj.end_ms != null ? obj.end_ms / 1000 : (obj.end_sec != null ? obj.end_sec : NaN);
+              if (isNaN(b) && pairs[i][1] === 'credits' && !isNaN(a)) b = OPEN_END;
               pushSeg(segs, a, b, pairs[i][1], 200, 'SkipDB', 'skip');
               var c = toNum(obj.confidence);
               sumConf += isNaN(c) ? 0.5 : c;
@@ -1489,7 +1539,7 @@
             if (dur > 0) tasks.push(self.kodik(m, dur));
           }
           if (!m.isMovie && m.tmdbId != null && m.season >= 1 && m.episode >= 1) {
-            var pCn = CN.originInfo(m.tmdbId);
+            var pCn = CN.originInfo(m);
             tasks.push(pCn.then(function (cn) {
               return cn ? self.bilibili(m, dur, cn.title) : { segments: [], signal: 0, name: 'Bilibili' };
             }));
@@ -1517,7 +1567,7 @@
               resolve(picked);
             }
 
-            var cutoff = setTimeout(finish, 8000);
+            var cutoff = setTimeout(finish, 7000);
 
             for (var i = 0; i < tasks.length; i++) {
               (function (idx) {
@@ -2451,7 +2501,8 @@
       resolve: function (payload) {
         var r = {
           season: null, episode: null, tvId: null, tmdbId: null, imdbId: null,
-          cardId: null, cardTv: false, tvMarks: 0, title: '', subs: [], rawSegments: null
+          cardId: null, cardTv: false, tvMarks: 0, title: '', subs: [], rawSegments: null,
+          originalLanguage: '', originCountry: [], originalName: '', genreIds: []
         };
         var seen = [];
         var cands = [];
@@ -2502,7 +2553,11 @@
           title: r.title || '',
           trackable: !!(tmdb != null || r.imdbId),
           subs: r.subs,
-          rawSegments: r.rawSegments
+          rawSegments: r.rawSegments,
+          originalLanguage: r.originalLanguage,
+          originCountry: r.originCountry,
+          originalName: r.originalName,
+          genreIds: r.genreIds
         };
 
         log('мета:', meta.isMovie ? 'фильм' : ('S' + meta.season + 'E' + meta.episode),
@@ -2546,6 +2601,24 @@
         }
 
         if (!r.title) r.title = node.title || node.name || '';
+        if (!r.originalLanguage && typeof node.original_language === 'string') r.originalLanguage = node.original_language;
+        if (!r.originalName && typeof node.original_name === 'string') r.originalName = node.original_name;
+        if (!r.originCountry.length && Array.isArray(node.origin_country) && node.origin_country.length) {
+          r.originCountry = node.origin_country.slice();
+        }
+        if (!r.genreIds.length) {
+          if (Array.isArray(node.genre_ids) && node.genre_ids.length) {
+            for (var gi = 0; gi < node.genre_ids.length; gi++) {
+              var gn = toInt(node.genre_ids[gi]);
+              if (gn != null) r.genreIds.push(gn);
+            }
+          } else if (Array.isArray(node.genres) && node.genres.length) {
+            for (var gi2 = 0; gi2 < node.genres.length; gi2++) {
+              var gn2 = node.genres[gi2] && toInt(node.genres[gi2].id);
+              if (gn2 != null) r.genreIds.push(gn2);
+            }
+          }
+        }
 
         var sk = ['customSubs', 'subtitles', 'subs', 'subtitle'];
         for (var q = 0; q < sk.length; q++) {
@@ -2568,10 +2641,23 @@
     };
 
     var C = {
-      video: null, src: '', meta: null, payload: null,
-      rawDbSegs: [], payloadSegs: [], segs: [], skippedHistory: [],
+      video: null, src: '', meta: null, metaKey: '', payload: null,
+      rawDbSegs: [], subSegs: [], payloadSegs: [], segs: [], skippedHistory: [],
       dismissed: {}, briefShown: {}, activeKey: null,
-      onTime: null, onDur: null, activeMode: null, subsTried: false, fetchedWithDur: false,
+      onTime: null, onDur: null, activeMode: null,
+      subsTried: false, fetchedDur: 0, _fetchGen: 0, _fetchTimer: null, _durTimer: null,
+
+      metaSig: function (m) {
+        if (!m) return '';
+        return (m.tmdbId != null ? m.tmdbId : '') + '|' + (m.imdbId || '') + '|' +
+          (m.isMovie ? 'm' : ('s' + m.season + 'e' + m.episode));
+      },
+
+      validDur: function (v) {
+        if (!v) return 0;
+        var d = v.duration;
+        return (d >= 60 && isFinite(d)) ? d : 0;
+      },
 
       init: function () {
         var self = this;
@@ -2593,10 +2679,18 @@
         } catch (e) {}
 
         setInterval(function () { self.tick(); }, 1000);
+        setTimeout(function () { Cache.prune(); }, 15000);
         log('готов, v' + window.__skipIntroVersion);
       },
 
+      clearTimers: function () {
+        if (this._fetchTimer) { clearTimeout(this._fetchTimer); this._fetchTimer = null; }
+        if (this._durTimer) { clearTimeout(this._durTimer); this._durTimer = null; }
+      },
+
       reset: function () {
+        this.clearTimers();
+        this._fetchGen++;
         if (this.video) {
           if (this.onTime) { try { this.video.removeEventListener('timeupdate', this.onTime); } catch (e) {} }
           if (this.onDur) {
@@ -2604,11 +2698,11 @@
             try { this.video.removeEventListener('loadedmetadata', this.onDur); } catch (e) {}
           }
         }
-        this.video = null; this.onTime = null; this.onDur = null; this.activeMode = null; this.src = '';
-        this.meta = null; this.payload = null;
-        this.rawDbSegs = []; this.payloadSegs = []; this.segs = []; this.skippedHistory = [];
+        this.video = null; this.onTime = null; this.onDur = null; this.activeMode = null;
+        this.src = ''; this.meta = null; this.metaKey = ''; this.payload = null;
+        this.rawDbSegs = []; this.subSegs = []; this.payloadSegs = []; this.segs = []; this.skippedHistory = [];
         this.dismissed = {}; this.briefShown = {}; this.activeKey = null;
-        this.subsTried = false; this.fetchedWithDur = false;
+        this.subsTried = false; this.fetchedDur = 0;
         UI.hide();
         UI.hideUndo();
         UI.renderTimeline([], 0);
@@ -2619,7 +2713,7 @@
           if (!S.enabled()) { if (this.video) this.reset(); return; }
 
           var v = document.querySelector('.player video');
-          if (!v) {
+          if (!v && this.video) {
             var all = document.querySelectorAll('video');
             for (var i = 0; i < all.length; i++) {
               if (isNaN(all[i].duration) || all[i].duration > 240) { v = all[i]; break; }
@@ -2630,9 +2724,17 @@
           var src = '';
           try { src = v.currentSrc || v.src || ''; } catch (e) {}
 
-          if (v === this.video && src && this.src && src !== this.src && v.currentTime > 60) {
-            this.src = src;
-            return;
+          if (v === this.video && src && this.src && src !== this.src) {
+            var curMeta = Meta.resolve(this.payload);
+            var curSig = this.metaSig(curMeta);
+            if (curSig && this.metaKey && curSig !== this.metaKey) {
+              this.begin(v, src);
+              return;
+            }
+            if (v.currentTime > 60) {
+              this.src = src;
+              return;
+            }
           }
 
           var same = v === this.video && (!src || !this.src || src === this.src);
@@ -2643,16 +2745,11 @@
 
           if (this.video) {
             UI.attach();
-            var dur = (v.duration > 0 && isFinite(v.duration)) ? v.duration : 0;
-            if (!this.fetchedWithDur && dur > 0) {
-              this.fetchedWithDur = true;
-              if (this.meta && this.meta.rawSegments) {
-                this.payloadSegs = PayloadSegs.parse(this.meta.rawSegments, dur);
-              }
-              this.rebuild();
-              if (this.meta && this.meta.trackable && !S.test()) {
-                this.fetchOnline(v, this.meta, dur);
-              }
+            var dur = this.validDur(v);
+            if (dur > 0 && this.fetchedDur > 0 && Math.abs(dur - this.fetchedDur) > 30) {
+              this.scheduleFetch(v, 500);
+            } else if (dur > 0 && this.fetchedDur === 0 && !this._fetchTimer && this.meta && this.meta.trackable && !S.test()) {
+              this.scheduleFetch(v, 600);
             }
             if (this.segs.length && S.timeline() && dur > 0) {
               UI.renderTimeline(this.segs, dur);
@@ -2662,7 +2759,32 @@
         } catch (e) { log('tick:', e); }
       },
 
+      scheduleFetch: function (v, delayMs) {
+        var self = this;
+        if (this._fetchTimer) { clearTimeout(this._fetchTimer); this._fetchTimer = null; }
+        this._fetchTimer = setTimeout(function () {
+          self._fetchTimer = null;
+          if (self.video !== v || !self.meta || S.test()) return;
+          if (v.readyState != null && v.readyState < 2 && v.currentTime < 1.5) {
+            self.scheduleFetch(v, 900);
+            return;
+          }
+          var dur = self.validDur(v);
+          if (self.meta.rawSegments && dur > 0) {
+            self.payloadSegs = PayloadSegs.parse(self.meta.rawSegments, dur);
+            self.rebuild();
+          }
+          if (self.meta.trackable) {
+            self.fetchOnline(v, self.meta, dur);
+          } else if (S.subsFallback() && !self.subsTried) {
+            self.trySubs(v, self.meta);
+          }
+        }, delayMs);
+      },
+
       begin: function (v, src) {
+        this.clearTimers();
+        this._fetchGen++;
         if (this.video) {
           if (this.onTime) { try { this.video.removeEventListener('timeupdate', this.onTime); } catch (e) {} }
           if (this.onDur) {
@@ -2671,16 +2793,15 @@
           }
         }
         this.video = v; this.src = src || '';
-        this.rawDbSegs = []; this.payloadSegs = []; this.segs = []; this.skippedHistory = [];
-        this.dismissed = {}; this.briefShown = {}; this.activeKey = null;
-        this.subsTried = false;
-        var dur = (v.duration > 0 && isFinite(v.duration)) ? v.duration : 0;
-        this.fetchedWithDur = dur > 0;
+        this.rawDbSegs = []; this.subSegs = []; this.payloadSegs = []; this.segs = []; this.skippedHistory = [];
+        this.dismissed = {}; this.briefShown = {}; this.activeKey = null; this.activeMode = null;
+        this.subsTried = false; this.fetchedDur = 0;
         UI.hide();
         UI.hideUndo();
 
         var meta = Meta.resolve(this.payload);
         this.meta = meta;
+        this.metaKey = this.metaSig(meta);
 
         if (S.debug()) {
           toast('SkipIntro: ' + (meta.isMovie ? 'фильм' : 'S' + meta.season + 'E' + meta.episode) +
@@ -2691,7 +2812,22 @@
 
         var self = this;
         this.onTime = function () { self.check(); };
-        this.onDur = function () { self.rebuild(); };
+        this.onDur = function () {
+          if (self.video !== v) return;
+          if (self._durTimer) clearTimeout(self._durTimer);
+          self._durTimer = setTimeout(function () {
+            self._durTimer = null;
+            if (self.video !== v) return;
+            var d = self.validDur(v);
+            if (d > 0 && self.meta && self.meta.rawSegments) {
+              self.payloadSegs = PayloadSegs.parse(self.meta.rawSegments, d);
+            }
+            self.rebuild();
+            if (d > 0 && self.fetchedDur > 0 && Math.abs(d - self.fetchedDur) > 30) {
+              self.scheduleFetch(v, 400);
+            }
+          }, 300);
+        };
         try { v.addEventListener('timeupdate', this.onTime); } catch (e) {}
         try { v.addEventListener('durationchange', this.onDur); } catch (e) {}
         try { v.addEventListener('loadedmetadata', this.onDur); } catch (e) {}
@@ -2702,26 +2838,26 @@
           return;
         }
 
+        var dur = this.validDur(v);
         if (meta.rawSegments) {
           this.payloadSegs = PayloadSegs.parse(meta.rawSegments, dur);
           this.rebuild();
         }
 
-        if (meta.trackable) {
-          this.fetchOnline(v, meta, dur);
-        } else if (S.subsFallback()) {
-          this.trySubs(v, meta);
-        }
+        this.scheduleFetch(v, dur > 0 ? 1200 : 1800);
       },
 
       fetchOnline: function (v, meta, dur) {
         var self = this;
+        var gen = ++this._fetchGen;
+        this.fetchedDur = dur > 0 ? dur : -1;
+
         Sources.fetchAll(meta, dur, function (partial) {
-          if (self.video !== v || self.meta !== meta) return;
+          if (gen !== self._fetchGen || self.video !== v || self.meta !== meta) return;
           self.rawDbSegs = partial;
           self.rebuild();
         }).then(function (finalSegs) {
-          if (self.video !== v || self.meta !== meta) return;
+          if (gen !== self._fetchGen || self.video !== v || self.meta !== meta) return;
           if (finalSegs && finalSegs.length) {
             self.rawDbSegs = finalSegs;
           }
@@ -2734,8 +2870,15 @@
             }
             toast('SkipIntro: ' + (summary.length ? summary.join(', ') : 'сегменты не найдены'), 5000);
           }
-          if (!self.segs.length && S.subsFallback() && !self.subsTried) {
-            self.trySubs(v, meta);
+          if (S.subsFallback() && !self.subsTried) {
+            var hasIntro = false, hasCredits = false;
+            for (var q = 0; q < self.segs.length; q++) {
+              if (self.segs[q].type === 'intro') hasIntro = true;
+              if (self.segs[q].type === 'credits' || self.segs[q].isEnding) hasCredits = true;
+            }
+            if (!hasIntro || !hasCredits) {
+              self.trySubs(v, meta);
+            }
           }
         });
       },
@@ -2744,11 +2887,11 @@
         var self = this;
         this.subsTried = true;
         Subs.find(v, meta.subs, function (cues) {
-          if (self.video !== v || !cues) return;
-          var dur = (v.duration > 0 && isFinite(v.duration)) ? v.duration : 0;
+          if (self.video !== v || self.meta !== meta || !cues) return;
+          var dur = self.validDur(v);
           var found = Subs.analyze(cues, dur, meta.isMovie);
-          if (found.length && !self.rawDbSegs.length) {
-            self.rawDbSegs = found;
+          if (found.length) {
+            self.subSegs = found;
             self.rebuild();
             log('субтитры: найдено сегментов:', found.length);
           }
@@ -2757,13 +2900,26 @@
 
       rebuild: function () {
         if (!this.video) return;
-        var dur = (this.video.duration > 0 && isFinite(this.video.duration)) ? this.video.duration : 0;
+        var dur = this.validDur(this.video);
         var chData = Chapters.extract(this.video);
         var combined = this.rawDbSegs.concat(this.payloadSegs);
+
+        if (this.subSegs.length) {
+          var existingTypes = {};
+          for (var e = 0; e < combined.length; e++) {
+            existingTypes[combined[e].type] = true;
+          }
+          for (var s = 0; s < this.subSegs.length; s++) {
+            if (!existingTypes[this.subSegs[s].type]) {
+              combined.push(this.subSegs[s]);
+            }
+          }
+        }
+
         this.segs = Pipeline.build(combined, chData, dur, this.skippedHistory);
         UI.renderTimeline(this.segs, dur);
-        log('сегменты:', this.segs.map(function (s) {
-          return s.type + ' ' + rnd(s.start) + '-' + rnd(s.end) + 's [' + s.source + ']';
+        log('сегменты:', this.segs.map(function (seg) {
+          return seg.type + ' ' + rnd(seg.start) + '-' + rnd(seg.end) + 's [' + seg.source + ']';
         }).join(', ') || 'нет');
       },
 
@@ -2788,6 +2944,7 @@
         if (!seg || seg.end - t < 1.5) {
           if (this.activeKey !== null) {
             this.activeKey = null;
+            this.activeMode = null;
             UI.hide();
           }
           return;
@@ -2795,7 +2952,7 @@
 
         var mode = this.modeFor(seg);
         if (mode === 'off') {
-          if (this.activeKey !== null) { this.activeKey = null; UI.hide(); }
+          if (this.activeKey !== null) { this.activeKey = null; this.activeMode = null; UI.hide(); }
           return;
         }
 
@@ -2876,7 +3033,7 @@
           } catch (e) {}
         }
 
-        var d = (this.video.duration > 0 && isFinite(this.video.duration)) ? this.video.duration : 0;
+        var d = this.validDur(this.video);
         var target = d ? Math.min(seg.end, Math.max(0, d - 0.5)) : seg.end;
         try { this.video.currentTime = target; } catch (e) {}
         UI.keepPanelHidden(wasPanelVisible);
