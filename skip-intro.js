@@ -5,7 +5,7 @@
   window.__skipIntroV4Loaded = true;
   window.__skipIntroV3Loaded = true;
   window.__skipIntroLoaded = true;
-  window.__skipIntroVersion = '4.3';
+  window.__skipIntroVersion = '4.4';
 
   try {
 
@@ -210,7 +210,7 @@
 
     var S = {
       keyMap: {
-        enter: [13, 23, 66, 29443, 65385],
+        enter: [13, 23, 29443, 65385],
         space: [32],
         back: [8, 27, 10009, 461, 4],
         red: [403],
@@ -264,7 +264,7 @@
         p({ component: 'skip_intro', param: { name: 'skip_intro_movies', type: 'trigger', default: true },
           field: { name: 'Работать с фильмами' } });
 
-        p({ component: 'skip_intro', param: { name: 'skip_intro_subs_fallback', type: 'trigger', default: true },
+        p({ component: 'skip_intro', param: { name: 'skip_intro_subs_fallback', type: 'trigger', default: false },
           field: { name: 'Анализ субтитров (резерв)', description: 'Искать заставку/титры по субтитрам, если базы пусты' } });
 
         p({ component: 'skip_intro', param: { name: 'skip_intro_type_intro', type: 'trigger', default: true },
@@ -307,7 +307,7 @@
       timeline: function () { return this.f('skip_intro_timeline', true) !== false; },
       undoEnabled: function () { return this.f('skip_intro_undo', true) !== false; },
       movies: function () { return this.f('skip_intro_movies', true) !== false; },
-      subsFallback: function () { return this.f('skip_intro_subs_fallback', true) !== false; },
+      subsFallback: function () { return this.f('skip_intro_subs_fallback', false) === true; },
       typeOn: function (t) {
         if (t === 'ad' || t === 'unknown') return true;
         return this.f('skip_intro_type_' + t, t !== 'preview') !== false;
@@ -331,11 +331,11 @@
           delete this.mem[key];
         }
         try {
-          var raw = localStorage.getItem('skipv4_' + key);
+          var raw = localStorage.getItem('skipv5_' + key);
           if (!raw) return null;
           var parsed = JSON.parse(raw);
           if (!parsed || (parsed.exp && now >= parsed.exp)) {
-            localStorage.removeItem('skipv4_' + key);
+            localStorage.removeItem('skipv5_' + key);
             return null;
           }
           this.mem[key] = parsed;
@@ -348,7 +348,7 @@
         var rec = { val: val, exp: exp };
         this.mem[key] = rec;
         try {
-          localStorage.setItem('skipv4_' + key, JSON.stringify(rec));
+          localStorage.setItem('skipv5_' + key, JSON.stringify(rec));
         } catch (e) {}
       },
 
@@ -358,9 +358,13 @@
           var keys = [];
           for (var i = 0; i < localStorage.length; i++) {
             var k = localStorage.key(i);
-            if (k && k.indexOf('skipv4_') === 0) keys.push(k);
+            if (k && (k.indexOf('skipv4_') === 0 || k.indexOf('skipv5_') === 0)) keys.push(k);
           }
           for (var j = 0; j < keys.length; j++) {
+            if (keys[j].indexOf('skipv4_') === 0) {
+              localStorage.removeItem(keys[j]);
+              continue;
+            }
             try {
               var raw = localStorage.getItem(keys[j]);
               var p = raw ? JSON.parse(raw) : null;
@@ -940,13 +944,12 @@
           var segs = [];
           var maxSig = 0;
           if (j) {
-            var pairs = [['intro', 'intro'], ['recap', 'recap'], ['outro', 'credits'], ['credits', 'credits']];
+            var pairs = [['intro', 'intro'], ['recap', 'recap'], ['outro', 'credits']];
             for (var i = 0; i < pairs.length; i++) {
               var obj = j[pairs[i][0]];
               if (!obj) continue;
               var a = obj.start_sec != null ? obj.start_sec : (obj.start_ms != null ? obj.start_ms / 1000 : NaN);
               var b = obj.end_sec != null ? obj.end_sec : (obj.end_ms != null ? obj.end_ms / 1000 : NaN);
-              if (isNaN(b) && pairs[i][1] === 'credits' && !isNaN(a)) b = OPEN_END;
               pushSeg(segs, a, b, pairs[i][1], 100, 'IntroDB', 'skip');
               var sub = toNum(obj.submission_count); if (isNaN(sub)) sub = 1;
               var conf = toNum(obj.confidence); if (isNaN(conf)) conf = 0.5;
@@ -973,13 +976,12 @@
           var sumConf = 0, cnt = 0;
           var box = j && j.segments;
           if (box) {
-            var pairs = [['intro', 'intro'], ['recap', 'recap'], ['outro', 'credits'], ['credits', 'credits']];
+            var pairs = [['intro', 'intro'], ['recap', 'recap'], ['outro', 'credits']];
             for (var i = 0; i < pairs.length; i++) {
               var obj = box[pairs[i][0]];
               if (!obj) continue;
-              var a = obj.start_ms != null ? obj.start_ms / 1000 : (obj.start_sec != null ? obj.start_sec : NaN);
-              var b = obj.end_ms != null ? obj.end_ms / 1000 : (obj.end_sec != null ? obj.end_sec : NaN);
-              if (isNaN(b) && pairs[i][1] === 'credits' && !isNaN(a)) b = OPEN_END;
+              var a = obj.start_ms != null ? obj.start_ms / 1000 : NaN;
+              var b = obj.end_ms != null ? obj.end_ms / 1000 : NaN;
               pushSeg(segs, a, b, pairs[i][1], 200, 'SkipDB', 'skip');
               var c = toNum(obj.confidence);
               sumConf += isNaN(c) ? 0.5 : c;
@@ -2870,15 +2872,8 @@
             }
             toast('SkipIntro: ' + (summary.length ? summary.join(', ') : 'сегменты не найдены'), 5000);
           }
-          if (S.subsFallback() && !self.subsTried) {
-            var hasIntro = false, hasCredits = false;
-            for (var q = 0; q < self.segs.length; q++) {
-              if (self.segs[q].type === 'intro') hasIntro = true;
-              if (self.segs[q].type === 'credits' || self.segs[q].isEnding) hasCredits = true;
-            }
-            if (!hasIntro || !hasCredits) {
-              self.trySubs(v, meta);
-            }
+          if (!self.segs.length && S.subsFallback() && !self.subsTried) {
+            self.trySubs(v, meta);
           }
         });
       },
@@ -2902,18 +2897,28 @@
         if (!this.video) return;
         var dur = this.validDur(this.video);
         var chData = Chapters.extract(this.video);
-        var combined = this.rawDbSegs.concat(this.payloadSegs);
+        var combined;
 
-        if (this.subSegs.length) {
-          var existingTypes = {};
-          for (var e = 0; e < combined.length; e++) {
-            existingTypes[combined[e].type] = true;
+        if (this.payloadSegs.length) {
+          var pTypes = {};
+          for (var p0 = 0; p0 < this.payloadSegs.length; p0++) {
+            if (this.payloadSegs[p0].category !== 'ad') pTypes[this.payloadSegs[p0].type] = true;
           }
-          for (var s = 0; s < this.subSegs.length; s++) {
-            if (!existingTypes[this.subSegs[s].type]) {
-              combined.push(this.subSegs[s]);
+          combined = [];
+          for (var d0 = 0; d0 < this.rawDbSegs.length; d0++) {
+            var ds = this.rawDbSegs[d0];
+            var ov = false;
+            for (var p1 = 0; p1 < this.payloadSegs.length; p1++) {
+              var ps = this.payloadSegs[p1];
+              if (ds.start < ps.end && ps.start < ds.end) { ov = true; break; }
             }
+            if (!ov && !pTypes[ds.type]) combined.push(ds);
           }
+          combined = combined.concat(this.payloadSegs);
+        } else if (this.rawDbSegs.length) {
+          combined = this.rawDbSegs.slice();
+        } else {
+          combined = this.subSegs.slice();
         }
 
         this.segs = Pipeline.build(combined, chData, dur, this.skippedHistory);
@@ -3083,3 +3088,4 @@
     try { console.error('[SkipIntro] ошибка:', e); } catch (e2) {}
   }
 })();
+```
