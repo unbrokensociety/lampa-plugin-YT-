@@ -5,7 +5,7 @@
   window.__skipIntroV4Loaded = true;
   window.__skipIntroV3Loaded = true;
   window.__skipIntroLoaded = true;
-  window.__skipIntroVersion = '4.11';
+  window.__skipIntroVersion = '4.12';
 
   try {
 
@@ -2151,10 +2151,8 @@
       visible: false, undoVisible: false, docked: false,
       _lastPress: 0, _suppressUntil: 0, _suppressCode: 0, _lastTimelineSig: '',
       _panelBound: false, _ctrlAdded: false,
-      _briefDurMs: 0, _briefRemMs: 0, _briefOnDone: null,
-      _autoDurMs: 0, _autoRemMs: 0,
-      _undoDurMs: 0, _undoRemMs: 0, _undoDockedOnly: false,
-      label: null, hint: null, prog: null, undoText: null, undoHint: null, undoProg: null,
+      _briefTm: null, _autoTm: null, _undoTm: null, _undoDockedOnly: false,
+      label: null, hint: null, undoText: null, undoHint: null,
       SKIPN: { enter: 'OK', space: 'Пробел', red: 'Красная', green: 'Зелёная', yellow: 'Жёлтая', blue: 'Синяя' },
       CANCELN: { back: 'Назад', red: 'Красную', green: 'Зелёную', yellow: 'Жёлтую', blue: 'Синюю' },
 
@@ -2163,28 +2161,22 @@
         var st = document.createElement('style');
         st.id = 'skip-intro-v4-css';
         st.textContent = [
-          '.skip-intro-btn{position:absolute;right:40px;bottom:140px;display:flex;align-items:center;padding:12px 20px 15px 16px;background:rgba(16,18,24,.84);border:2px solid rgba(255,255,255,.28);border-radius:8px;color:#fff;font-size:1em;font-family:inherit;font-weight:600;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:99999;opacity:0;visibility:hidden;pointer-events:none;outline:none;transition:opacity .18s ease}',
-          '.skip-intro-btn.visible{opacity:1;visibility:visible;pointer-events:auto}',
+          '.skip-intro-btn{position:absolute;right:40px;bottom:140px;display:none;align-items:center;padding:12px 18px;background:#1a1d24;border:2px solid #555;border-radius:6px;color:#fff;font-size:1em;font-family:inherit;font-weight:600;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:99999;outline:none}',
+          '.skip-intro-btn.visible{display:flex}',
           '.skip-intro-btn.docked{bottom:225px}',
-          '.skip-intro-btn.docked .si-bar{display:none}',
-          '.skip-intro-btn:hover,.skip-intro-btn.focus{background:rgba(255,255,255,.22);border-color:#fff}',
-          '.skip-intro-btn .si-icon{width:20px;height:20px;flex:0 0 20px;margin-right:10px}',
-          '.skip-intro-btn .si-hint{font-size:.72em;font-weight:400;opacity:.7;margin-left:12px;padding-left:12px;border-left:1px solid rgba(255,255,255,.25)}',
-          '.skip-intro-btn .si-bar{position:absolute;left:6px;right:6px;bottom:3px;height:3px;background:rgba(255,255,255,.18);border-radius:2px;pointer-events:none}',
-          '.skip-intro-btn .si-prog{height:100%;width:100%;background:rgba(255,255,255,.92);border-radius:2px;transition:width .48s linear}',
-          '.skip-intro-undo{position:absolute;right:40px;bottom:140px;display:flex;align-items:center;padding:11px 18px 14px 15px;background:rgba(16,18,24,.84);border:2px solid rgba(255,255,255,.26);border-radius:8px;color:#fff;font-size:.94em;font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;z-index:99998;opacity:0;visibility:hidden;pointer-events:none;outline:none;transition:opacity .18s ease}',
-          '.skip-intro-undo.visible{opacity:1;visibility:visible;pointer-events:auto}',
+          '.skip-intro-btn:hover,.skip-intro-btn.focus{background:#2c3240;border-color:#fff}',
+          '.skip-intro-btn .si-icon{width:18px;height:18px;flex:0 0 18px;margin-right:10px}',
+          '.skip-intro-btn .si-hint{font-size:.74em;font-weight:400;color:#bbb;margin-left:12px;padding-left:12px;border-left:1px solid #444}',
+          '.skip-intro-undo{position:absolute;right:40px;bottom:140px;display:none;align-items:center;padding:11px 16px;background:#1a1d24;border:2px solid #555;border-radius:6px;color:#fff;font-size:.94em;font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;z-index:99998;outline:none}',
+          '.skip-intro-undo.visible{display:flex}',
           '.skip-intro-undo.docked{bottom:225px}',
-          '.skip-intro-undo.docked .si-undo-bar{display:none}',
-          '.skip-intro-undo:hover,.skip-intro-undo.focus{background:rgba(255,255,255,.22);border-color:#fff}',
-          '.skip-intro-undo .si-undo-hint{font-size:.74em;font-weight:400;opacity:.7;margin-left:10px;padding-left:10px;border-left:1px solid rgba(255,255,255,.25)}',
-          '.skip-intro-undo .si-undo-bar{position:absolute;left:6px;right:6px;bottom:3px;height:3px;background:rgba(255,255,255,.18);border-radius:2px;pointer-events:none}',
-          '.skip-intro-undo .si-undo-prog{height:100%;width:100%;background:rgba(255,255,255,.88);border-radius:2px;transition:width .48s linear}',
-          '.skip-intro-markers{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:1;border-radius:inherit;overflow:hidden}',
-          '.skip-intro-marker{position:absolute;top:0;bottom:0;min-width:3px;border-radius:2px;box-sizing:border-box}',
-          '.skip-intro-marker.intro,.skip-intro-marker.recap,.skip-intro-marker.unknown{background:rgba(110,168,254,.85)}',
-          '.skip-intro-marker.credits,.skip-intro-marker.preview{background:rgba(167,139,250,.82)}',
-          '.skip-intro-marker.ad{background:rgba(255,193,7,.9)}'
+          '.skip-intro-undo:hover,.skip-intro-undo.focus{background:#2c3240;border-color:#fff}',
+          '.skip-intro-undo .si-undo-hint{font-size:.74em;font-weight:400;color:#bbb;margin-left:10px;padding-left:10px;border-left:1px solid #444}',
+          '.skip-intro-markers{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:1;overflow:hidden}',
+          '.skip-intro-marker{position:absolute;top:0;bottom:0;min-width:3px;box-sizing:border-box}',
+          '.skip-intro-marker.intro,.skip-intro-marker.recap,.skip-intro-marker.unknown{background:#6ea8fe}',
+          '.skip-intro-marker.credits,.skip-intro-marker.preview{background:#a78bfa}',
+          '.skip-intro-marker.ad{background:#ffc107}'
         ].join('\n');
         document.head.appendChild(st);
       },
@@ -2226,6 +2218,11 @@
           }
         } catch (e) {}
         return '';
+      },
+
+      isMenuFocused: function () {
+        var cn = this.getCtrlName();
+        return cn === 'player_panel' || cn === 'player_rewind' || cn === 'player_footer' || cn === 'skip_intro_btn';
       },
 
       isNoRewind: function () {
@@ -2300,21 +2297,11 @@
                   self.blurButton(true);
                 }
               },
-              down: function () {
-                self.blurButton(true);
-              },
-              left: function () {
-                self.blurButton(true);
-              },
-              right: function () {
-                self.blurButton(true);
-              },
-              up: function () {
-                self.closePanelToPlayer();
-              },
-              back: function () {
-                self.closePanelToPlayer();
-              },
+              down: function () { self.blurButton(true); },
+              left: function () { self.blurButton(true); },
+              right: function () { self.blurButton(true); },
+              up: function () { self.closePanelToPlayer(); },
+              back: function () { self.closePanelToPlayer(); },
               gone: function () {
                 if (self.el) self.el.classList.remove('focus');
                 if (self.undoEl) self.undoEl.classList.remove('focus');
@@ -2376,47 +2363,6 @@
         if (this.undoEl) {
           if (d) this.undoEl.classList.add('docked');
           else this.undoEl.classList.remove('docked');
-        }
-      },
-
-      setProgress: function (ratio) {
-        if (!this.prog) return;
-        this.prog.style.width = (Math.max(0, Math.min(1, ratio)) * 100).toFixed(1) + '%';
-      },
-
-      setUndoProgress: function (ratio) {
-        if (!this.undoProg) return;
-        this.undoProg.style.width = (Math.max(0, Math.min(1, ratio)) * 100).toFixed(1) + '%';
-      },
-
-      stepTimers: function (dtMs, panelOpen) {
-        if (this.visible) {
-          if (this._autoDurMs > 0) {
-            this._autoRemMs -= dtMs;
-            var ar = Math.max(0, this._autoRemMs / this._autoDurMs);
-            this.setProgress(ar);
-            if (ar <= 0) {
-              this._autoDurMs = 0;
-              if (this.el && typeof this.el._onSkip === 'function') this.el._onSkip();
-            }
-          } else if (this._briefDurMs > 0 && !panelOpen) {
-            this._briefRemMs -= dtMs;
-            var br = Math.max(0, this._briefRemMs / this._briefDurMs);
-            this.setProgress(br);
-            if (br <= 0) {
-              this._briefDurMs = 0;
-              this.hide();
-            }
-          }
-        }
-        if (this.undoVisible && this._undoDurMs > 0 && !panelOpen) {
-          this._undoRemMs -= dtMs;
-          var ur = Math.max(0, this._undoRemMs / this._undoDurMs);
-          this.setUndoProgress(ur);
-          if (ur <= 0) {
-            this._undoDurMs = 0;
-            this.hideUndo();
-          }
         }
       },
 
@@ -2496,13 +2442,6 @@
         this.hint.className = 'si-hint';
         b.appendChild(this.hint);
 
-        var bar = document.createElement('div');
-        bar.className = 'si-bar';
-        this.prog = document.createElement('div');
-        this.prog.className = 'si-prog';
-        bar.appendChild(this.prog);
-        b.appendChild(bar);
-
         b._skip = function () {
           if (!self.visible || !self.debounce()) return;
           if (typeof b._onSkip === 'function') b._onSkip();
@@ -2523,13 +2462,6 @@
         this.undoHint.className = 'si-undo-hint';
         u.appendChild(this.undoHint);
 
-        var ubar = document.createElement('div');
-        ubar.className = 'si-undo-bar';
-        this.undoProg = document.createElement('div');
-        this.undoProg.className = 'si-undo-prog';
-        ubar.appendChild(this.undoProg);
-        u.appendChild(ubar);
-
         u._undo = function () {
           if (!self.undoVisible || !self.debounce()) return;
           if (typeof u._onUndo === 'function') u._onUndo();
@@ -2544,9 +2476,10 @@
 
           if (!self.visible && !self.undoVisible) return false;
 
-          if (self.isPanelVisible()) {
-            var ctrl = self.getCtrlName();
-            if (ctrl === 'skip_intro_btn') return false;
+          var ctrl = self.getCtrlName();
+          if (ctrl === 'skip_intro_btn') return false;
+
+          if (ctrl === 'player_panel' || ctrl === 'player_rewind' || ctrl === 'player_footer') {
             if (self.isUpKey(code, ev) &&
               (ctrl === 'player_rewind' || (ctrl === 'player_panel' && self.isNoRewind()))) {
               stopEv(ev);
@@ -2563,7 +2496,7 @@
             if (self.isSkipKey(code, ev)) {
               stopEv(ev);
               if (!isUp) {
-                self.markSuppressed(code);
+                self.markSuppressed(code, 550);
                 b._skip();
               }
               return true;
@@ -2571,7 +2504,7 @@
             if (b._withCancel && self.isCancelKey(code, ev)) {
               stopEv(ev);
               if (!isUp) {
-                self.markSuppressed(code);
+                self.markSuppressed(code, 550);
                 b._cancel();
               }
               return true;
@@ -2580,7 +2513,7 @@
             if (self.isOkKey(code, ev) || self.isSkipKey(code, ev) || self.isCancelKey(code, ev)) {
               stopEv(ev);
               if (!isUp) {
-                self.markSuppressed(code);
+                self.markSuppressed(code, 550);
                 u._undo();
               }
               return true;
@@ -2619,40 +2552,45 @@
         this.attach();
       },
 
-      show: function (label, brief, onSkip, initProgress) {
+      stopTimers: function () {
+        if (this._briefTm) { clearTimeout(this._briefTm); this._briefTm = null; }
+        if (this._autoTm) { clearTimeout(this._autoTm); this._autoTm = null; }
+      },
+
+      show: function (label, brief, onSkip) {
         this.create();
         this.hideUndo();
-        this._autoDurMs = 0;
-        this._autoRemMs = 0;
-        this._briefDurMs = brief ? (S.briefSec() * 1000) : 0;
-        this._briefRemMs = this._briefDurMs;
+        this.stopTimers();
         this.el._onSkip = onSkip || null;
         this.el._onCancel = null;
         this.el._withCancel = false;
         this.label.textContent = label || LABELS.intro;
         var k = S.f('skip_intro_key_skip', 'enter');
         this.hint.textContent = this.SKIPN[k] || 'OK';
-        this.setProgress(brief ? 1 : (initProgress != null ? initProgress : 1));
         this.attach();
         this.visible = true;
         this.setDocked(this.isPanelVisible());
         this.el.classList.add('visible');
+
+        if (brief) {
+          var self = this;
+          this._briefTm = setTimeout(function () {
+            self._briefTm = null;
+            if (!self.isMenuFocused()) self.hide();
+          }, S.briefSec() * 1000);
+        }
       },
 
       showDocked: function (label, onSkip) {
         this.create();
         this.hideUndo();
-        this._autoDurMs = 0;
-        this._autoRemMs = 0;
-        this._briefDurMs = 0;
-        this._briefRemMs = 0;
+        this.stopTimers();
         this.el._onSkip = onSkip || null;
         this.el._onCancel = null;
         this.el._withCancel = false;
         this.label.textContent = label || LABELS.intro;
         var k = S.f('skip_intro_key_skip', 'enter');
         this.hint.textContent = this.SKIPN[k] || 'OK';
-        this.setProgress(1);
         this.attach();
         this.visible = true;
         this.setDocked(true);
@@ -2662,21 +2600,23 @@
       showAuto: function (label, onSkip, onCancel) {
         this.create();
         this.hideUndo();
-        this._briefDurMs = 0;
-        this._briefRemMs = 0;
-        this._autoDurMs = 4000;
-        this._autoRemMs = 4000;
+        this.stopTimers();
         this.el._onSkip = onSkip || null;
         this.el._onCancel = onCancel || null;
         this.el._withCancel = true;
         this.label.textContent = label || LABELS.intro;
         var k = S.f('skip_intro_key_cancel', 'back');
         this.hint.textContent = (this.CANCELN[k] || 'Назад') + ' — отмена';
-        this.setProgress(1);
         this.attach();
         this.visible = true;
         this.setDocked(this.isPanelVisible());
         this.el.classList.add('visible');
+
+        var self = this;
+        this._autoTm = setTimeout(function () {
+          self._autoTm = null;
+          if (self.visible && self.el && typeof self.el._onSkip === 'function') self.el._onSkip();
+        }, 4000);
       },
 
       showUndo: function (fromSec, onUndo) {
@@ -2685,16 +2625,19 @@
         this.hide();
         this.hideUndo();
         this._undoDockedOnly = false;
-        this._undoDurMs = S.briefSec() * 1000;
-        this._undoRemMs = this._undoDurMs;
         this.undoText.textContent = 'Вернуться к ' + fmtTime(fromSec);
         this.undoHint.textContent = 'OK';
         this.undoEl._onUndo = onUndo || null;
-        this.setUndoProgress(1);
         this.attach();
         this.undoVisible = true;
         this.setDocked(this.isPanelVisible());
         this.undoEl.classList.add('visible');
+
+        var self = this;
+        this._undoTm = setTimeout(function () {
+          self._undoTm = null;
+          if (!self.isMenuFocused()) self.hideUndo();
+        }, S.briefSec() * 1000);
       },
 
       showUndoDocked: function (fromSec, onUndo) {
@@ -2703,12 +2646,9 @@
         this.hide();
         this.hideUndo();
         this._undoDockedOnly = true;
-        this._undoDurMs = 0;
-        this._undoRemMs = 0;
         this.undoText.textContent = 'Вернуться к ' + fmtTime(fromSec);
         this.undoHint.textContent = 'OK';
         this.undoEl._onUndo = onUndo || null;
-        this.setUndoProgress(1);
         this.attach();
         this.undoVisible = true;
         this.setDocked(true);
@@ -2716,8 +2656,7 @@
       },
 
       hideUndo: function () {
-        this._undoDurMs = 0;
-        this._undoRemMs = 0;
+        if (this._undoTm) { clearTimeout(this._undoTm); this._undoTm = null; }
         this._undoDockedOnly = false;
         this.undoVisible = false;
         if (this.undoEl) this.undoEl.classList.remove('visible', 'focus');
@@ -2727,10 +2666,7 @@
       },
 
       hide: function () {
-        this._briefDurMs = 0;
-        this._briefRemMs = 0;
-        this._autoDurMs = 0;
-        this._autoRemMs = 0;
+        this.stopTimers();
         this.visible = false;
         if (this.el) this.el.classList.remove('visible', 'focus');
         if (!this.undoVisible && this.getCtrlName() === 'skip_intro_btn') {
@@ -3183,13 +3119,8 @@
         this._lastCheck = 0;
         this.onTime = function () {
           var n = Date.now();
-          var dt = self._lastCheck ? (n - self._lastCheck) : 0;
-          if (dt > 0 && dt < 480) return;
+          if (n - self._lastCheck < 600) return;
           self._lastCheck = n;
-          var panelOpen = UI.isPanelVisible();
-          if (dt > 0 && !v.paused && !v.seeking && (v.readyState == null || v.readyState >= 3)) {
-            UI.stepTimers(Math.min(dt, 1000), panelOpen);
-          }
           self.check();
         };
         this.onDur = function () {
@@ -3368,8 +3299,6 @@
             if (this.activeMode === 'docked' && !panelOpen) {
               UI.hide();
               this.activeMode = null;
-            } else if (this.activeMode === 'full' && !panelOpen) {
-              UI.setProgress(remRatio);
             }
           } else if (panelOpen) {
             this.activeMode = 'docked';
@@ -3401,7 +3330,7 @@
         } else {
           this.activeMode = mode === 'brief' ? 'brief' : 'full';
           if (mode === 'brief') this.briefShown[key] = true;
-          UI.show(label, mode === 'brief', function () { self.performSkip(seg); }, remRatio);
+          UI.show(label, mode === 'brief', function () { self.performSkip(seg); });
         }
       },
 
