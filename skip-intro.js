@@ -5,7 +5,7 @@
   window.__skipIntroV4Loaded = true;
   window.__skipIntroV3Loaded = true;
   window.__skipIntroLoaded = true;
-  window.__skipIntroVersion = '4.7';
+  window.__skipIntroVersion = '4.8';
 
   try {
 
@@ -251,7 +251,7 @@
 
         p({ component: 'skip_intro',
           param: { name: 'skip_intro_brief_sec', type: 'select', default: '10',
-            values: { '5': '5 сек', '7': '7 сек', '10': '10 сек', '15': '15 сек', '20': '20 сек' } },
+            values: { '5': '5 сек', '7': '7 сек', '10': '10 сек', '15': '15 сек', '20': '20 сек', '30': '30 сек' } },
           field: { name: 'Время показа кнопки', description: 'Сколько секунд показывать кнопку (и кнопку «Вернуться»)' } });
 
         p({ component: 'skip_intro', param: { name: 'skip_intro_auto_ad', type: 'trigger', default: true },
@@ -2159,7 +2159,7 @@
         var st = document.createElement('style');
         st.id = 'skip-intro-v4-css';
         st.textContent = [
-          '.player.skip-intro-no-hud .player-panel,.player.skip-intro-no-hud .player-info{opacity:0 !important;visibility:hidden !important;pointer-events:none !important;transition:none !important}',
+          'body.skip-intro-no-hud .player-panel,body.skip-intro-no-hud .player-info{opacity:0 !important;visibility:hidden !important;pointer-events:none !important;transition:none !important}',
           '.skip-intro-btn{position:absolute;right:40px;bottom:140px;display:flex;align-items:center;padding:12px 20px 14px 16px;background:rgba(16,18,24,.78);border:1px solid rgba(255,255,255,.28);border-radius:10px;color:#fff;font-size:1em;font-family:inherit;font-weight:600;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:99999;opacity:0;visibility:hidden;pointer-events:none;transform:translate3d(0,10px,0);will-change:transform,opacity;outline:none;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.45);transition:opacity .24s ease,visibility .24s ease,transform .24s ease,bottom .22s ease,background .18s ease,border-color .18s ease}',
           '.skip-intro-btn.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translate3d(0,0,0)}',
           '.skip-intro-btn.docked{bottom:225px}',
@@ -2175,7 +2175,7 @@
           '.skip-intro-undo:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.72)}',
           '.skip-intro-undo .si-undo-hint{font-size:.74em;font-weight:400;opacity:.7;margin-left:10px;padding-left:10px;border-left:1px solid rgba(255,255,255,.25)}',
           '.skip-intro-undo .si-undo-prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.82);transform-origin:left center;transform:scaleX(1);will-change:transform;transition:transform .16s linear,opacity .2s ease;pointer-events:none}',
-          '.skip-intro-markers{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:5;border-radius:inherit;overflow:hidden}',
+          '.skip-intro-markers{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:1;border-radius:inherit;overflow:hidden}',
           '.skip-intro-marker{position:absolute;top:0;bottom:0;min-width:3px;border-radius:2px;box-sizing:border-box}',
           '.skip-intro-marker.intro,.skip-intro-marker.recap,.skip-intro-marker.unknown{background:rgba(110,168,254,.85)}',
           '.skip-intro-marker.credits,.skip-intro-marker.preview{background:rgba(167,139,250,.82)}',
@@ -2234,21 +2234,20 @@
       startSkipShield: function (video) {
         this.endSkipShield();
         var self = this;
-        var host = this.host();
         this._shieldActive = true;
         this._shieldVideo = video || null;
-        if (host && host.classList) host.classList.add('skip-intro-no-hud');
+        if (document.body && document.body.classList) document.body.classList.add('skip-intro-no-hud');
         this.hidePanelNow();
 
         var onEv = function (ev) {
           if (!self._shieldActive) return;
           self.hidePanelNow();
-          if (ev && (ev.type === 'playing' || ev.type === 'seeked')) {
+          if (ev && ev.type === 'playing' && (!video || !video.seeking)) {
             if (self._shieldEndTimer) clearTimeout(self._shieldEndTimer);
             self._shieldEndTimer = setTimeout(function () {
               self.hidePanelNow();
               self.endSkipShield();
-            }, 350);
+            }, 500);
           }
         };
         this._shieldHandler = onEv;
@@ -2262,7 +2261,7 @@
         this._shieldTimer = setTimeout(function () {
           self.hidePanelNow();
           self.endSkipShield();
-        }, 3000);
+        }, 6000);
       },
 
       endSkipShield: function () {
@@ -2278,8 +2277,7 @@
         }
         this._shieldVideo = null;
         this._shieldHandler = null;
-        var host = this.host();
-        if (host && host.classList) host.classList.remove('skip-intro-no-hud');
+        if (document.body && document.body.classList) document.body.classList.remove('skip-intro-no-hud');
       },
 
       setDocked: function (isDocked) {
@@ -2363,7 +2361,6 @@
 
         var b = document.createElement('div');
         b.className = 'skip-intro-btn';
-        b.setAttribute('tabindex', '1');
         b.innerHTML = '<svg class="si-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5l7 7-7 7"></path><path d="M13 5l7 7-7 7"></path></svg>';
 
         this.label = document.createElement('span');
@@ -2499,14 +2496,20 @@
         this.el.classList.add('visible');
 
         if (brief) {
-          var self = this, t0 = Date.now(), durMs = S.briefSec() * 1000;
+          var self = this, elapsed = 0, lastT = Date.now(), durMs = S.briefSec() * 1000;
           this._briefIv = setInterval(function () {
+            var now = Date.now();
+            var dt = Math.min(300, now - lastT);
+            lastT = now;
             if (self.isPanelVisible()) {
               self.setDocked(true);
               return;
             }
             self.setDocked(false);
-            var rem = Math.max(0, 1 - (Date.now() - t0) / durMs);
+            var v = C.video;
+            if (v && (v.paused || v.seeking || (v.readyState != null && v.readyState < 3))) return;
+            elapsed += dt;
+            var rem = Math.max(0, 1 - elapsed / durMs);
             self.setProgress(rem);
             if (rem <= 0) self.hide();
           }, 120);
@@ -2570,14 +2573,20 @@
         this.undoVisible = true;
         this.setDocked(this.isPanelVisible());
         this.undoEl.classList.add('visible');
-        var self = this, t0 = Date.now(), durMs = S.briefSec() * 1000;
+        var self = this, elapsed = 0, lastT = Date.now(), durMs = S.briefSec() * 1000;
         this._undoIv = setInterval(function () {
+          var now = Date.now();
+          var dt = Math.min(300, now - lastT);
+          lastT = now;
           if (self.isPanelVisible()) {
             self.setDocked(true);
             return;
           }
           self.setDocked(false);
-          var rem = Math.max(0, 1 - (Date.now() - t0) / durMs);
+          var v = C.video;
+          if (v && (v.paused || v.seeking || (v.readyState != null && v.readyState < 3))) return;
+          elapsed += dt;
+          var rem = Math.max(0, 1 - elapsed / durMs);
           self.setUndoProgress(rem);
           if (rem <= 0) self.hideUndo();
         }, 120);
