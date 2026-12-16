@@ -5,7 +5,7 @@
   window.__skipIntroV4Loaded = true;
   window.__skipIntroV3Loaded = true;
   window.__skipIntroLoaded = true;
-  window.__skipIntroVersion = '4.10';
+  window.__skipIntroVersion = '4.11';
 
   try {
 
@@ -243,10 +243,10 @@
         p({ component: 'skip_intro', param: { name: 'skip_intro_enabled', type: 'trigger', default: true },
           field: { name: 'Включить плагин' } });
 
-        p({ component: 'skip_intro', param: { name: 'skip_intro_mode_intro', type: 'select', default: 'full', values: modeValues },
+        p({ component: 'skip_intro', param: { name: 'skip_intro_mode_intro', type: 'select', default: 'brief', values: modeValues },
           field: { name: 'Заставка, рекап, превью', description: 'Режим показа кнопки или автопропуска' } });
 
-        p({ component: 'skip_intro', param: { name: 'skip_intro_mode_credits', type: 'select', default: 'full', values: modeValues },
+        p({ component: 'skip_intro', param: { name: 'skip_intro_mode_credits', type: 'select', default: 'brief', values: modeValues },
           field: { name: 'Титры / концовка', description: 'Отдельный режим для финальных титров' } });
 
         p({ component: 'skip_intro',
@@ -305,8 +305,8 @@
         } catch (e) { return def; }
       },
       enabled: function () { return this.f('skip_intro_enabled', true) !== false; },
-      modeIntro: function () { return this.f('skip_intro_mode_intro', 'full') || 'full'; },
-      modeCredits: function () { return this.f('skip_intro_mode_credits', 'full') || 'full'; },
+      modeIntro: function () { return this.f('skip_intro_mode_intro', 'brief') || 'brief'; },
+      modeCredits: function () { return this.f('skip_intro_mode_credits', 'brief') || 'brief'; },
       briefSec: function () { var n = parseInt(this.f('skip_intro_brief_sec', '10'), 10); return (n >= 3 && n <= 60) ? n : 10; },
       autoAd: function () { return this.f('skip_intro_auto_ad', true) !== false; },
       nextOnCredits: function () { return this.f('skip_intro_next_on_credits', true) !== false; },
@@ -2163,21 +2163,23 @@
         var st = document.createElement('style');
         st.id = 'skip-intro-v4-css';
         st.textContent = [
-          '.skip-intro-btn{position:absolute;right:40px;bottom:140px;display:flex;align-items:center;padding:12px 20px 14px 16px;background:rgba(16,18,24,.8);border:2px solid rgba(255,255,255,.26);border-radius:10px;color:#fff;font-size:1em;font-family:inherit;font-weight:600;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:99999;opacity:0;visibility:hidden;pointer-events:none;transform:translate3d(0,8px,0);outline:none;overflow:hidden;transition:opacity .2s ease,transform .2s ease,bottom .18s ease,background .15s ease,border-color .15s ease}',
-          '.skip-intro-btn.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translate3d(0,0,0)}',
+          '.skip-intro-btn{position:absolute;right:40px;bottom:140px;display:flex;align-items:center;padding:12px 20px 15px 16px;background:rgba(16,18,24,.84);border:2px solid rgba(255,255,255,.28);border-radius:8px;color:#fff;font-size:1em;font-family:inherit;font-weight:600;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:99999;opacity:0;visibility:hidden;pointer-events:none;outline:none;transition:opacity .18s ease}',
+          '.skip-intro-btn.visible{opacity:1;visibility:visible;pointer-events:auto}',
           '.skip-intro-btn.docked{bottom:225px}',
-          '.skip-intro-btn.docked .si-prog{opacity:0}',
+          '.skip-intro-btn.docked .si-bar{display:none}',
           '.skip-intro-btn:hover,.skip-intro-btn.focus{background:rgba(255,255,255,.22);border-color:#fff}',
           '.skip-intro-btn .si-icon{width:20px;height:20px;flex:0 0 20px;margin-right:10px}',
           '.skip-intro-btn .si-hint{font-size:.72em;font-weight:400;opacity:.7;margin-left:12px;padding-left:12px;border-left:1px solid rgba(255,255,255,.25)}',
-          '.skip-intro-btn .si-prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.9);transform-origin:left center;transform:scaleX(1);transition:transform .52s linear,opacity .18s ease;pointer-events:none}',
-          '.skip-intro-undo{position:absolute;right:40px;bottom:140px;display:flex;align-items:center;padding:11px 18px 13px 15px;background:rgba(16,18,24,.8);border:2px solid rgba(255,255,255,.24);border-radius:10px;color:#fff;font-size:.94em;font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;z-index:99998;opacity:0;visibility:hidden;pointer-events:none;overflow:hidden;transform:translate3d(0,8px,0);transition:opacity .2s ease,transform .2s ease,bottom .18s ease,background .15s ease,border-color .15s ease}',
-          '.skip-intro-undo.visible{opacity:1;visibility:visible;pointer-events:auto;transform:translate3d(0,0,0)}',
+          '.skip-intro-btn .si-bar{position:absolute;left:6px;right:6px;bottom:3px;height:3px;background:rgba(255,255,255,.18);border-radius:2px;pointer-events:none}',
+          '.skip-intro-btn .si-prog{height:100%;width:100%;background:rgba(255,255,255,.92);border-radius:2px;transition:width .48s linear}',
+          '.skip-intro-undo{position:absolute;right:40px;bottom:140px;display:flex;align-items:center;padding:11px 18px 14px 15px;background:rgba(16,18,24,.84);border:2px solid rgba(255,255,255,.26);border-radius:8px;color:#fff;font-size:.94em;font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;z-index:99998;opacity:0;visibility:hidden;pointer-events:none;outline:none;transition:opacity .18s ease}',
+          '.skip-intro-undo.visible{opacity:1;visibility:visible;pointer-events:auto}',
           '.skip-intro-undo.docked{bottom:225px}',
-          '.skip-intro-undo.docked .si-undo-prog{opacity:0}',
+          '.skip-intro-undo.docked .si-undo-bar{display:none}',
           '.skip-intro-undo:hover,.skip-intro-undo.focus{background:rgba(255,255,255,.22);border-color:#fff}',
           '.skip-intro-undo .si-undo-hint{font-size:.74em;font-weight:400;opacity:.7;margin-left:10px;padding-left:10px;border-left:1px solid rgba(255,255,255,.25)}',
-          '.skip-intro-undo .si-undo-prog{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.85);transform-origin:left center;transform:scaleX(1);transition:transform .52s linear,opacity .18s ease;pointer-events:none}',
+          '.skip-intro-undo .si-undo-bar{position:absolute;left:6px;right:6px;bottom:3px;height:3px;background:rgba(255,255,255,.18);border-radius:2px;pointer-events:none}',
+          '.skip-intro-undo .si-undo-prog{height:100%;width:100%;background:rgba(255,255,255,.88);border-radius:2px;transition:width .48s linear}',
           '.skip-intro-markers{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:1;border-radius:inherit;overflow:hidden}',
           '.skip-intro-marker{position:absolute;top:0;bottom:0;min-width:3px;border-radius:2px;box-sizing:border-box}',
           '.skip-intro-marker.intro,.skip-intro-marker.recap,.skip-intro-marker.unknown{background:rgba(110,168,254,.85)}',
@@ -2204,8 +2206,8 @@
         return true;
       },
 
-      markSuppressed: function (code) {
-        this._suppressUntil = Date.now() + 600;
+      markSuppressed: function (code, ms) {
+        this._suppressUntil = Date.now() + (ms || 550);
         this._suppressCode = code || 0;
       },
 
@@ -2379,12 +2381,12 @@
 
       setProgress: function (ratio) {
         if (!this.prog) return;
-        this.prog.style.transform = 'scaleX(' + Math.max(0, Math.min(1, ratio)).toFixed(3) + ')';
+        this.prog.style.width = (Math.max(0, Math.min(1, ratio)) * 100).toFixed(1) + '%';
       },
 
       setUndoProgress: function (ratio) {
         if (!this.undoProg) return;
-        this.undoProg.style.transform = 'scaleX(' + Math.max(0, Math.min(1, ratio)).toFixed(3) + ')';
+        this.undoProg.style.width = (Math.max(0, Math.min(1, ratio)) * 100).toFixed(1) + '%';
       },
 
       stepTimers: function (dtMs, panelOpen) {
@@ -2494,9 +2496,12 @@
         this.hint.className = 'si-hint';
         b.appendChild(this.hint);
 
+        var bar = document.createElement('div');
+        bar.className = 'si-bar';
         this.prog = document.createElement('div');
         this.prog.className = 'si-prog';
-        b.appendChild(this.prog);
+        bar.appendChild(this.prog);
+        b.appendChild(bar);
 
         b._skip = function () {
           if (!self.visible || !self.debounce()) return;
@@ -2518,9 +2523,12 @@
         this.undoHint.className = 'si-undo-hint';
         u.appendChild(this.undoHint);
 
+        var ubar = document.createElement('div');
+        ubar.className = 'si-undo-bar';
         this.undoProg = document.createElement('div');
         this.undoProg.className = 'si-undo-prog';
-        u.appendChild(this.undoProg);
+        ubar.appendChild(this.undoProg);
+        u.appendChild(ubar);
 
         u._undo = function () {
           if (!self.undoVisible || !self.debounce()) return;
@@ -2543,7 +2551,7 @@
               (ctrl === 'player_rewind' || (ctrl === 'player_panel' && self.isNoRewind()))) {
               stopEv(ev);
               if (!isUp) {
-                self.markSuppressed(code);
+                self.markSuppressed(code, 250);
                 self.focusButton();
               }
               return true;
@@ -2877,7 +2885,7 @@
       },
 
       scan: function (node, depth, r, seen) {
-        if (!node || typeof node !== 'object' || depth > 4 || node.nodeType || seen.length > 300) return;
+        if (!node || typeof node !== 'object' || depth > 3 || node.nodeType || seen.length > 90) return;
         if (seen.indexOf(node) !== -1) return;
         seen.push(node);
 
@@ -2974,7 +2982,7 @@
       startWatchdog: function () {
         if (this._tickIv) return;
         var self = this;
-        this._tickIv = setInterval(function () { self.tick(); }, 1500);
+        this._tickIv = setInterval(function () { self.tick(); }, 2500);
       },
 
       stopWatchdog: function () {
@@ -3055,6 +3063,10 @@
         if (!this.video) return;
         if (UI.visible || UI.undoVisible) UI.setDocked(panelOpen);
         if (panelOpen) {
+          if (this.segs.length && S.timeline() && (!UI.markersEl || !UI.markersEl.parentNode)) {
+            var dur = this.validDur(this.video);
+            if (dur > 0) UI.renderTimeline(this.segs, dur);
+          }
           this.check();
           if (!UI.visible && !UI.undoVisible && this.lastUndo && Date.now() < this.lastUndo.expiresAt && S.undoEnabled()) {
             var self = this;
@@ -3076,7 +3088,7 @@
         try {
           if (!S.enabled()) { if (this.video) this.reset(); return; }
 
-          var v = document.querySelector('.player video');
+          var v = (this.video && this.video.parentNode) ? this.video : document.querySelector('.player video');
           if (!v && this.video) {
             var all = document.querySelectorAll('video');
             for (var i = 0; i < all.length; i++) {
@@ -3114,9 +3126,7 @@
             } else if (dur > 0 && this.fetchedDur === 0 && !this._fetchTimer && this.meta && this.meta.trackable && !S.test()) {
               this.scheduleFetch(v, 600);
             }
-            if (this.segs.length && S.timeline() && dur > 0) {
-              UI.renderTimeline(this.segs, dur);
-            }
+
           }
         } catch (e) { log('tick:', e); }
       },
@@ -3214,7 +3224,7 @@
           this.rebuild();
         }
 
-        this.scheduleFetch(v, 400);
+        this.scheduleFetch(v, 600);
       },
 
       fetchOnline: function (v, meta, dur) {
