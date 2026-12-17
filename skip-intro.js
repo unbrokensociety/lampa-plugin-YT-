@@ -5,7 +5,7 @@
   window.__skipIntroV4Loaded = true;
   window.__skipIntroV3Loaded = true;
   window.__skipIntroLoaded = true;
-  window.__skipIntroVersion = '5.0';
+  window.__skipIntroVersion = '5.1';
 
   try {
 
@@ -283,7 +283,7 @@
 
         p({ component: 'skip_intro',
           param: { name: 'skip_intro_key_skip', type: 'select', default: 'enter',
-            values: { enter: 'Enter / OK', space: 'Пробел', red: 'Красная (403)', green: 'Зелёная (404)', yellow: 'Жёлтая (405)', blue: 'Синяя (406)' } },
+            values: { enter: 'Enter / OK / Пробел', space: 'Только Пробел', red: 'Красная (403)', green: 'Зелёная (404)', yellow: 'Жёлтая (405)', blue: 'Синяя (406)' } },
           field: { name: 'Кнопка «Пропустить»' } });
 
         p({ component: 'skip_intro',
@@ -2216,7 +2216,7 @@
       visible: false, undoVisible: false, docked: false,
       _lastPress: 0, _suppressUntil: 0, _suppressCode: 0, _lastTimelineSig: '',
       _panelBound: false, _ctrlAdded: false,
-      _briefTm: null, _autoTm: null, _undoTm: null, _undoDockedOnly: false,
+      _briefTm: null, _autoTm: null, _undoTm: null,
       label: null, hint: null, undoText: null, undoHint: null,
       SKIPN: { enter: 'OK', space: 'Пробел', red: 'Красная', green: 'Зелёная', yellow: 'Жёлтая', blue: 'Синяя' },
       CANCELN: { back: 'Назад', red: 'Красную', green: 'Зелёную', yellow: 'Жёлтую', blue: 'Синюю' },
@@ -2272,7 +2272,8 @@
         if (Date.now() >= this._suppressUntil) return false;
         if (!this._suppressCode || !code) return true;
         return this._suppressCode === code ||
-          (has(S.keyMap.enter, this._suppressCode) && has(S.keyMap.enter, code));
+          (has(S.keyMap.enter, this._suppressCode) && has(S.keyMap.enter, code)) ||
+          (this._suppressCode === 32 && code === 32);
       },
 
       getCtrlName: function () {
@@ -2445,13 +2446,29 @@
         return !!(ev && (ev.key === 'ArrowUp' || ev.code === 'ArrowUp'));
       },
 
-      isSkipKey: function (code, ev) {
-        var sk = S.skipKeys();
-        if (has(sk, code)) return true;
-        if (ev && S.f('skip_intro_key_skip', 'enter') === 'enter') {
+      isSpaceKey: function (code, ev) {
+        if (code === 32) return true;
+        if (ev) {
           var k = ev.key || '';
           var c = ev.code || '';
-          if (k === 'Enter' || k === 'Accept' || k === 'Select' || c === 'Enter' || c === 'NumpadEnter') return true;
+          if (k === ' ' || k === 'Spacebar' || c === 'Space') return true;
+        }
+        return false;
+      },
+
+      isSkipKey: function (code, ev) {
+        var pref = S.f('skip_intro_key_skip', 'enter');
+        var sk = S.skipKeys();
+        if (has(sk, code)) return true;
+        if (pref === 'enter') {
+          if (this.isSpaceKey(code, ev)) return true;
+          if (ev) {
+            var k = ev.key || '';
+            var c = ev.code || '';
+            if (k === 'Enter' || k === 'Accept' || k === 'Select' || c === 'Enter' || c === 'NumpadEnter') return true;
+          }
+        } else if (pref === 'space') {
+          if (this.isSpaceKey(code, ev)) return true;
         }
         return false;
       },
@@ -2556,7 +2573,7 @@
           if (ctrl === 'player_skip') return false;
 
           if (ctrl === 'skip_intro_btn') {
-            if (self.isOkKey(code, ev) || self.isSkipKey(code, ev)) {
+            if (self.isOkKey(code, ev) || self.isSkipKey(code, ev) || self.isSpaceKey(code, ev)) {
               stopEv(ev);
               if (!isUp) {
                 self.markSuppressed(code, 550);
@@ -2600,9 +2617,9 @@
               return true;
             }
           } else if (self.undoVisible) {
-            if (Date.now() < (self._undoReadyAt || 0)) { stopEv(ev); return true; }
             if (self.isOkKey(code, ev) || self.isSkipKey(code, ev) || self.isCancelKey(code, ev)) {
               stopEv(ev);
+              if (Date.now() < (self._undoReadyAt || 0)) return true;
               if (!isUp) {
                 self.markSuppressed(code, 550);
                 u._undo();
@@ -2722,7 +2739,6 @@
         this.create();
         this.hide();
         this.hideUndo();
-        this._undoDockedOnly = false;
         this.undoText.textContent = 'Вернуться к ' + fmtTime(fromSec);
         this.undoHint.textContent = 'OK';
         this.undoEl._onUndo = onUndo || null;
@@ -2735,32 +2751,12 @@
         var self = this;
         this._undoTm = setTimeout(function () {
           self._undoTm = null;
-          if (self.isMenuFocused()) {
-            self._undoDockedOnly = true;
-          } else {
-            self.hideUndo();
-          }
+          self.hideUndo();
         }, S.briefSec() * 1000);
-      },
-
-      showUndoDocked: function (fromSec, onUndo) {
-        if (!S.undoEnabled()) return;
-        this.create();
-        this.hide();
-        this.hideUndo();
-        this._undoDockedOnly = true;
-        this.undoText.textContent = 'Вернуться к ' + fmtTime(fromSec);
-        this.undoHint.textContent = 'OK';
-        this.undoEl._onUndo = onUndo || null;
-        this.attach();
-        this.undoVisible = true;
-        this.setDocked(true);
-        this.undoEl.classList.add('visible');
       },
 
       hideUndo: function () {
         if (this._undoTm) { clearTimeout(this._undoTm); this._undoTm = null; }
-        this._undoDockedOnly = false;
         this._undoReadyAt = 0;
         this.undoVisible = false;
         if (this.undoEl) this.undoEl.classList.remove('visible', 'focus');
@@ -3221,11 +3217,6 @@
             if (dur > 0) UI.renderTimeline(this.segs, dur);
           }
           this.check();
-          if (!UI.visible && !UI.undoVisible && this.lastUndo && Date.now() < this.lastUndo.expiresAt && S.undoEnabled()) {
-            var self = this;
-            var u = this.lastUndo;
-            UI.showUndoDocked(u.fromTime, function () { self.doUndo(u.fromTime); });
-          }
         } else {
           if (UI.visible && this.activeMode === 'docked') {
             UI.hide();
@@ -3248,9 +3239,6 @@
               this.activeMode = 'brief';
               UI.startBriefTimer(function (inMenu) { if (key) self2.briefShown[key] = true; if (inMenu) self2.activeMode = 'docked'; });
             }
-          }
-          if (UI.undoVisible && UI._undoDockedOnly) {
-            UI.hideUndo();
           }
         }
       },
@@ -3494,12 +3482,16 @@
       check: function () {
         if (!this.video || this.video.seeking) return;
         var panelOpen = UI.isPanelVisible();
-        if (UI.undoVisible && !UI._undoTm && !panelOpen) {
-          UI.hideUndo();
-        }
-        if (this.lastUndo && (Date.now() >= this.lastUndo.expiresAt || Math.abs(this.video.currentTime - this.lastUndo.targetTime) > 120)) {
+        if (UI.undoVisible) {
+          if (!UI._undoTm) {
+            this.lastUndo = null;
+            UI.hideUndo();
+          } else if (this.lastUndo && Math.abs(this.video.currentTime - this.lastUndo.targetTime) > 60) {
+            this.lastUndo = null;
+            UI.hideUndo();
+          }
+        } else if (this.lastUndo) {
           this.lastUndo = null;
-          if (UI.undoVisible && UI._undoDockedOnly) UI.hideUndo();
         }
         if (UI.visible || UI.undoVisible) UI.setDocked(panelOpen);
         if (!this.segs.length) return;
@@ -3632,9 +3624,19 @@
 
       doUndo: function (fromTime) {
         if (!this.video) return;
+        var self = this;
+        var vRef = this.video;
+        var wasPlaying = !vRef.paused && !vRef.ended;
         this.lastUndo = null;
         UI.hideUndo();
-        try { this.video.currentTime = fromTime; } catch (e) {}
+        try { vRef.currentTime = fromTime; } catch (e) {}
+        if (wasPlaying) {
+          setTimeout(function () {
+            if (self.video === vRef && vRef.paused && !vRef.ended) {
+              try { var pr = vRef.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {}
+            }
+          }, 150);
+        }
         log('откат к', rnd(fromTime) + 's');
       },
 
@@ -3679,7 +3681,7 @@
         }
         log('пропущено:', seg.type, rnd(fromTime) + 's -> ' + rnd(target) + 's [' + seg.source + ']');
 
-        this.lastUndo = { fromTime: fromTime, targetTime: target, expiresAt: Date.now() + 60000 };
+        this.lastUndo = { fromTime: fromTime, targetTime: target };
         UI.showUndo(fromTime, function () { self.doUndo(fromTime); });
       },
 
