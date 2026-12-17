@@ -5,7 +5,7 @@
   window.__skipIntroV4Loaded = true;
   window.__skipIntroV3Loaded = true;
   window.__skipIntroLoaded = true;
-  window.__skipIntroVersion = '5.1';
+  window.__skipIntroVersion = '5.2';
 
   try {
 
@@ -2226,17 +2226,21 @@
         var st = document.createElement('style');
         st.id = 'skip-intro-v4-css';
         st.textContent = [
-          '.skip-intro-btn{position:absolute;right:40px;bottom:140px;display:none;align-items:center;padding:12px 18px;background:#1a1d24;border:2px solid #555;border-radius:6px;color:#fff;font-size:1em;font-family:inherit;font-weight:600;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:99999;outline:none}',
+          '.skip-intro-btn{position:absolute;right:40px;bottom:140px;display:none;align-items:center;max-width:calc(100% - 32px);box-sizing:border-box;padding:12px 18px;background:#1a1d24;border:2px solid #555;border-radius:6px;color:#fff;font-size:1em;font-family:inherit;font-weight:600;line-height:1.2;white-space:nowrap;cursor:pointer;z-index:99999;outline:none;user-select:none;-webkit-user-select:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent}',
           '.skip-intro-btn.visible{display:flex}',
           '.skip-intro-btn.docked{bottom:225px}',
           '.skip-intro-btn:hover,.skip-intro-btn.focus{background:#2c3240;border-color:#fff}',
           '.skip-intro-btn .si-icon{width:18px;height:18px;flex:0 0 18px;margin-right:10px}',
+          '.skip-intro-btn .si-label{overflow:hidden;text-overflow:ellipsis}',
           '.skip-intro-btn .si-hint{font-size:.74em;font-weight:400;color:#bbb;margin-left:12px;padding-left:12px;border-left:1px solid #444}',
-          '.skip-intro-undo{position:absolute;right:40px;bottom:140px;display:none;align-items:center;padding:11px 16px;background:#1a1d24;border:2px solid #555;border-radius:6px;color:#fff;font-size:.94em;font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;z-index:99998;outline:none}',
+          '.skip-intro-undo{position:absolute;right:40px;bottom:140px;display:none;align-items:center;max-width:calc(100% - 32px);box-sizing:border-box;padding:11px 16px;background:#1a1d24;border:2px solid #555;border-radius:6px;color:#fff;font-size:.94em;font-family:inherit;font-weight:500;white-space:nowrap;cursor:pointer;z-index:99998;outline:none;user-select:none;-webkit-user-select:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent}',
           '.skip-intro-undo.visible{display:flex}',
           '.skip-intro-undo.docked{bottom:225px}',
           '.skip-intro-undo:hover,.skip-intro-undo.focus{background:#2c3240;border-color:#fff}',
           '.skip-intro-undo .si-undo-hint{font-size:.74em;font-weight:400;color:#bbb;margin-left:10px;padding-left:10px;border-left:1px solid #444}',
+          '@media (max-width:900px),(max-height:520px){.skip-intro-btn,.skip-intro-undo{right:16px;bottom:88px;padding:10px 14px;font-size:.9em;min-height:40px}.skip-intro-btn.docked,.skip-intro-undo.docked{bottom:138px}}',
+          '@media (max-height:440px){.skip-intro-btn,.skip-intro-undo{bottom:64px}.skip-intro-btn.docked,.skip-intro-undo.docked{bottom:108px}}',
+          '@media (hover:none) and (pointer:coarse){.skip-intro-btn .si-hint,.skip-intro-undo .si-undo-hint{display:none}}',
           '.skip-intro-markers{position:absolute;left:0;top:0;right:0;bottom:0;pointer-events:none;z-index:1;overflow:hidden}',
           '.skip-intro-marker{position:absolute;top:0;bottom:0;min-width:3px;box-sizing:border-box}',
           '.skip-intro-marker.intro,.skip-intro-marker.recap,.skip-intro-marker.unknown{background:#6ea8fe}',
@@ -2508,13 +2512,27 @@
         }
 
         function shieldPointer(node, actionFn) {
-          var blockEvs = ['mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend'];
+          var blockEvs = ['mousedown', 'mouseup', 'pointerdown', 'pointerup'];
           for (var i = 0; i < blockEvs.length; i++) {
             node.addEventListener(blockEvs[i], function (e) {
               try { e.stopPropagation(); } catch (x) {}
               try { if (e.stopImmediatePropagation) e.stopImmediatePropagation(); } catch (x) {}
             }, true);
           }
+          node.addEventListener('touchstart', function (e) {
+            try { e.stopPropagation(); } catch (x) {}
+            try { if (e.stopImmediatePropagation) e.stopImmediatePropagation(); } catch (x) {}
+            var t = e.touches && e.touches[0];
+            node._tX = t ? t.clientX : 0;
+            node._tY = t ? t.clientY : 0;
+          }, true);
+          node.addEventListener('touchend', function (e) {
+            stopEv(e);
+            var t = e.changedTouches && e.changedTouches[0];
+            var dx = t ? Math.abs(t.clientX - (node._tX || 0)) : 0;
+            var dy = t ? Math.abs(t.clientY - (node._tY || 0)) : 0;
+            if (dx < 25 && dy < 25) actionFn();
+          }, true);
           node.addEventListener('click', function (e) {
             stopEv(e);
             actionFn();
@@ -2566,6 +2584,11 @@
           }
 
           if (!self.visible && !self.undoVisible) return false;
+
+          if (ev && ev.repeat && (self.isOkKey(code, ev) || self.isSkipKey(code, ev) || self.isSpaceKey(code, ev))) {
+            stopEv(ev);
+            return true;
+          }
 
           var ctrl = self.getCtrlName();
           var panelVis = self.isPanelVisible();
@@ -3116,6 +3139,12 @@
             Lampa.Player.listener.follow('start', function (e) {
               self.playerActive = true;
               self.payload = e;
+              if (self.video && self.metaKey) {
+                var ns = self.metaSig(Meta.resolve(e));
+                if (ns && ns !== self.metaKey) {
+                  self.metaKey = '__reload__';
+                }
+              }
               UI.bindPanelEvents();
               self.startWatchdog();
               setTimeout(function () { self.tick(); }, 150);
@@ -3266,7 +3295,7 @@
             }
           }
 
-          var same = v === this.video && (!src || !this.src || src === this.src);
+          var same = v === this.video && (!src || !this.src || src === this.src) && this.metaKey !== '__reload__';
           if (!same) {
             if (this.video && v !== this.video) {
               var m2 = Meta.resolve(this.payload);
