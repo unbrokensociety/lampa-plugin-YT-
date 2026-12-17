@@ -5,7 +5,7 @@
   window.__skipIntroV4Loaded = true;
   window.__skipIntroV3Loaded = true;
   window.__skipIntroLoaded = true;
-  window.__skipIntroVersion = '4.16';
+  window.__skipIntroVersion = '5.0';
 
   try {
 
@@ -634,21 +634,23 @@
         return 'https://api.themoviedb.org/3/' + path + sep + 'api_key=' + encodeURIComponent(key);
       },
 
-      getImdbId: function (tmdbId, isMovie) {
-        if (tmdbId == null) return Promise.resolve(null);
-        var ck = 'imdb_' + (isMovie ? 'm_' : 't_') + tmdbId;
+      getExternalIds: function (tmdbId, isMovie) {
+        if (tmdbId == null) return Promise.resolve({ imdbId: null, tvdbId: null });
+        var ck = 'ext2_' + (isMovie ? 'm_' : 't_') + tmdbId;
         var cached = Cache.get(ck);
-        if (cached !== null) return Promise.resolve(cached || null);
+        if (cached !== null) return Promise.resolve(cached);
         if (this._inflight[ck]) return this._inflight[ck];
 
         var self = this;
         var path = (isMovie ? 'movie/' : 'tv/') + tmdbId + '/external_ids';
         var p = Net.getJson(this.apiUrl(path)).then(function (j) {
           delete self._inflight[ck];
-          var id = (j && typeof j.imdb_id === 'string' && j.imdb_id.indexOf('tt') === 0) ? j.imdb_id : '';
-          Cache.set(ck, id, id ? Cache.ttlHit : Cache.ttlMiss);
-          return id || null;
-        }).catch(function () { delete self._inflight[ck]; return null; });
+          var imdb = (j && typeof j.imdb_id === 'string' && j.imdb_id.indexOf('tt') === 0) ? j.imdb_id : null;
+          var tvdb = (j && j.tvdb_id != null) ? toInt(j.tvdb_id) : null;
+          var res = { imdbId: imdb, tvdbId: tvdb };
+          Cache.set(ck, res, (imdb || tvdb != null) ? Cache.ttlHit : Cache.ttlMiss);
+          return res;
+        }).catch(function () { delete self._inflight[ck]; return { imdbId: null, tvdbId: null }; });
         this._inflight[ck] = p;
         return p;
       },
@@ -947,17 +949,15 @@
 
     var Sources = {
       theintrodb: function (meta) {
-        var qs = [];
-        if (meta.tmdbId != null) qs.push('tmdb_id=' + meta.tmdbId);
-        else if (meta.imdbId) qs.push('imdb_id=' + encodeURIComponent(meta.imdbId));
-        else return Promise.resolve({ segments: [], signal: 0, name: 'TheIntroDB' });
+        var keys = [];
+        if (meta.tmdbId != null) keys.push('tmdb_id=' + meta.tmdbId);
+        if (meta.tvdbId != null) keys.push('tvdb_id=' + meta.tvdbId);
+        if (meta.imdbId) keys.push('imdb_id=' + encodeURIComponent(meta.imdbId));
+        if (!keys.length) return Promise.resolve({ segments: [], signal: 0, name: 'TheIntroDB' });
 
-        if (!meta.isMovie) {
-          qs.push('season=' + meta.season);
-          qs.push('episode=' + meta.episode);
-        }
+        var tail = meta.isMovie ? '' : ('&season=' + meta.season + '&episode=' + meta.episode);
 
-        return Net.getJson('https://api.theintrodb.org/v4/media?' + qs.join('&')).then(function (j) {
+        function parse(j) {
           var segs = [];
           if (j) {
             var map = ['intro', 'recap', 'credits', 'preview'];
@@ -977,8 +977,61 @@
               }
             }
           }
-          return { segments: segs, signal: segs.length ? 0.8 : 0, name: 'TheIntroDB' };
-        }).catch(function () { return { segments: [], signal: 0, name: 'TheIntroDB' }; });
+          return segs;
+        }
+
+        function attempt(idx) {
+          if (idx >= keys.length) return Promise.resolve({ segments: [], signal: 0, name: 'TheIntroDB' });
+          return Net.getJson('https://api.theintrodb.org/v4/media?' + keys[idx] + tail).then(function (j) {
+            var segs = parse(j);
+            if (segs.length) return { segments: segs, signal: 0.8, name: 'TheIntroDB' };
+            if (j && (j.tvdb_id != null || j.tmdb_id != null)) {
+              return { segments: [], signal: 0, name: 'TheIntroDB' };
+            }
+            return attempt(idx + 1);
+          }).catch(function () {
+            return attempt(idx + 1);
+          });
+        }
+
+        return attempt(0);
+      },
+
+      introhater: function (meta) {
+        if (!meta.imdbId) return Promise.resolve({ segments: [], signal: 0, name: 'IntroHater' });
+        var segId;
+        if (meta.isMovie) {
+          segId = encodeURIComponent(meta.imdbId);
+        } else {
+          if (meta.season < 1 || meta.episode < 1) return Promise.resolve({ segments: [], signal: 0, name: 'IntroHater' });
+          segId = encodeURIComponent(meta.imdbId + ':' + meta.season + ':' + meta.episode);
+        }
+
+        return Net.getJson('https://introhater.com/api/segments/' + segId).then(function (arr) {
+          var segs = [];
+          var maxSig = 0;
+          if (Array.isArray(arr)) {
+            for (var i = 0; i < arr.length; i++) {
+              var it = arr[i];
+              if (!it) continue;
+              var reports = toInt(it.reportCount) || 0;
+              if (reports >= 3 && !it.verified) continue;
+              var a = toNum(it.start);
+              var b = toNum(it.end);
+              if (isNaN(a) || isNaN(b) || b <= a) continue;
+              var lbl = String(it.label || 'intro').toLowerCase();
+              var t = 'intro';
+              if (lbl.indexOf('credit') !== -1 || lbl.indexOf('outro') !== -1 || lbl === 'ed') t = 'credits';
+              else if (lbl.indexOf('recap') !== -1) t = 'recap';
+              else if (lbl.indexOf('preview') !== -1) t = 'preview';
+              pushSeg(segs, a, b, t, 100, 'IntroHater', 'skip');
+              var votes = toInt(it.votes) || 1;
+              var sig = it.verified ? 0.85 : Math.min(0.75, 0.45 + 0.1 * votes);
+              if (sig > maxSig) maxSig = sig;
+            }
+          }
+          return { segments: segs, signal: segs.length ? maxSig : 0, name: 'IntroHater' };
+        }).catch(function () { return { segments: [], signal: 0, name: 'IntroHater' }; });
       },
 
       introdb: function (meta) {
@@ -1551,7 +1604,8 @@
       fetchAll: function (meta, dur, onPartial) {
         var self = this;
         var durRound = dur > 0 ? Math.round(dur) : -1;
-        var cacheKey = 'all_' + (meta.imdbId || '') + '|' + (meta.tmdbId != null ? meta.tmdbId : '') +
+        var cacheKey = 'all5_' + (meta.imdbId || '') + '|' + (meta.tmdbId != null ? meta.tmdbId : '') +
+          '|' + (meta.tvdbId != null ? meta.tvdbId : '') +
           '|' + (meta.isMovie ? 'm' : ('s' + meta.season + 'e' + meta.episode)) + '|' + durRound;
 
         var cached = Cache.get(cacheKey);
@@ -1561,11 +1615,17 @@
         }
 
         var pMeta = Promise.resolve(meta);
-        if (!meta.imdbId && meta.tmdbId != null) {
-          pMeta = TMDB.getImdbId(meta.tmdbId, meta.isMovie).then(function (imdb) {
-            if (imdb) {
-              meta.imdbId = imdb;
-              log('TMDB -> IMDb:', imdb);
+        if ((!meta.imdbId || meta.tvdbId == null) && meta.tmdbId != null) {
+          pMeta = TMDB.getExternalIds(meta.tmdbId, meta.isMovie).then(function (ext) {
+            if (ext) {
+              if (!meta.imdbId && ext.imdbId) {
+                meta.imdbId = ext.imdbId;
+                log('TMDB -> IMDb:', ext.imdbId);
+              }
+              if (meta.tvdbId == null && ext.tvdbId != null) {
+                meta.tvdbId = ext.tvdbId;
+                log('TMDB -> TVDB:', ext.tvdbId);
+              }
             }
             return meta;
           });
@@ -1574,6 +1634,10 @@
             if (tmdb != null) {
               meta.tmdbId = tmdb;
               log('IMDb -> TMDB:', tmdb);
+              return TMDB.getExternalIds(tmdb, meta.isMovie).then(function (ext) {
+                if (ext && meta.tvdbId == null && ext.tvdbId != null) meta.tvdbId = ext.tvdbId;
+                return meta;
+              });
             }
             return meta;
           });
@@ -1588,10 +1652,11 @@
             m.originalLanguage !== 'zh' && !has(m.originCountry, 'CN');
 
           var tasks = [];
-          if (m.tmdbId != null || m.imdbId) tasks.push(self.theintrodb(m));
+          if (m.tmdbId != null || m.tvdbId != null || m.imdbId) tasks.push(self.theintrodb(m));
           if (m.imdbId) {
             tasks.push(self.introdb(m));
             tasks.push(self.skipdb(m, dur));
+            tasks.push(self.introhater(m));
             if (mayBeAnime) {
               tasks.push(self.aniskip(m, dur));
               tasks.push(self.animeskip(m, dur));
@@ -2226,6 +2291,14 @@
         return cn === 'player_panel' || cn === 'player_rewind' || cn === 'player_footer' || cn === 'skip_intro_btn';
       },
 
+      isNativeSkipVisible: function () {
+        try {
+          var el = document.querySelector('.player-skip');
+          return !!(el && el.classList && !el.classList.contains('hide') && !el.classList.contains('player-skip--preview'));
+        } catch (e) {}
+        return false;
+      },
+
       isNoRewind: function () {
         try {
           var p = document.querySelector('.player-panel');
@@ -2479,6 +2552,8 @@
 
           var ctrl = self.getCtrlName();
           var panelVis = self.isPanelVisible();
+
+          if (ctrl === 'player_skip') return false;
 
           if (ctrl === 'skip_intro_btn') {
             if (self.isOkKey(code, ev) || self.isSkipKey(code, ev)) {
@@ -2774,18 +2849,30 @@
     };
 
     var Meta = {
+      parseTitleEp: function (title) {
+        if (!title) return null;
+        var s = String(title);
+        var m = s.match(/[Ss](\d{1,2})\s*[Ee](\d{1,3})/) ||
+          s.match(/(\d{1,2})\s*[xXхХ]\s*(\d{1,3})/) ||
+          s.match(/(\d{1,2})\s*(?:сезон|season)[^\d]{1,12}(\d{1,3})\s*(?:серия|серія|ep|episode)/i);
+        if (!m) return null;
+        var sn = toInt(m[1]), ep = toInt(m[2]);
+        return (sn >= 1 && ep >= 1) ? { season: sn, episode: ep } : null;
+      },
+
       resolve: function (payload) {
         var r = {
-          season: null, episode: null, tvId: null, tmdbId: null, imdbId: null,
+          season: null, episode: null, tvId: null, tmdbId: null, tvdbId: null, imdbId: null,
           cardId: null, cardTv: false, tvMarks: 0, movieMarks: 0, title: '', subs: [], rawSegments: null,
           originalLanguage: '', originCountry: [], originalName: '', genreIds: []
         };
         var seen = [];
         var cands = [];
+        var pd = null;
 
         try {
           if (window.Lampa && Lampa.Player && typeof Lampa.Player.playdata === 'function') {
-            var pd = Lampa.Player.playdata();
+            pd = Lampa.Player.playdata();
             if (pd && typeof pd === 'object') cands.push(pd);
           }
         } catch (e) {}
@@ -2794,8 +2881,20 @@
           if (window.Lampa && Lampa.Player) {
             var pl = typeof Lampa.Player.playlist === 'function' ? Lampa.Player.playlist() : null;
             if (pl && pl.length) {
-              var pi = typeof Lampa.Player.played === 'function' ? Lampa.Player.played() : null;
-              var it = typeof pi === 'number' ? (pl[pi] || null) : (pi && typeof pi === 'object' ? pi : null);
+              var it = null;
+              if (Lampa.PlayerPlaylist && typeof Lampa.PlayerPlaylist.position === 'function') {
+                var pos = Lampa.PlayerPlaylist.position();
+                if (typeof pos === 'number' && pl[pos]) it = pl[pos];
+              }
+              if (!it && typeof Lampa.Player.played === 'function') {
+                var pi = Lampa.Player.played();
+                it = typeof pi === 'number' ? (pl[pi] || null) : (pi && typeof pi === 'object' ? pi : null);
+              }
+              if (!it && pd && pd.url) {
+                for (var p0 = 0; p0 < pl.length; p0++) {
+                  if (pl[p0] && pl[p0].url === pd.url) { it = pl[p0]; break; }
+                }
+              }
               if (it) cands.push(it);
             }
           }
@@ -2819,6 +2918,14 @@
 
         for (var i = 0; i < cands.length; i++) this.scan(cands[i], 0, r, seen);
 
+        if ((r.season == null || r.episode == null) && r.title) {
+          var parsedEp = this.parseTitleEp(r.title);
+          if (parsedEp) {
+            if (r.season == null) r.season = parsedEp.season;
+            if (r.episode == null) r.episode = parsedEp.episode;
+          }
+        }
+
         var hasEp = r.season != null && r.episode != null && r.season >= 1 && r.episode >= 1;
         var isTv = hasEp || (r.tvMarks > 0 && r.movieMarks === 0) || (r.cardTv && r.movieMarks === 0);
         var isMovie = !isTv;
@@ -2829,12 +2936,13 @@
 
         var meta = {
           tmdbId: tmdb,
+          tvdbId: r.tvdbId != null ? r.tvdbId : null,
           imdbId: r.imdbId || null,
           season: isMovie ? null : r.season,
           episode: isMovie ? null : r.episode,
           isMovie: isMovie,
           title: r.title || '',
-          trackable: !!(tmdb != null || r.imdbId),
+          trackable: !!(tmdb != null || r.tvdbId != null || r.imdbId),
           subs: r.subs,
           rawSegments: r.rawSegments,
           originalLanguage: r.originalLanguage,
@@ -2844,7 +2952,7 @@
         };
 
         log('мета:', meta.isMovie ? 'фильм' : ('S' + meta.season + 'E' + meta.episode),
-          '| tmdb:', meta.tmdbId, '| imdb:', meta.imdbId,
+          '| tmdb:', meta.tmdbId, '| tvdb:', meta.tvdbId, '| imdb:', meta.imdbId,
           meta.rawSegments ? '| +segments' : '');
         return meta;
       },
@@ -2859,10 +2967,20 @@
           return;
         }
 
-        if (r.season == null) { var s = toInt(node.season != null ? node.season : node.season_number); if (s != null && s >= 1) r.season = s; }
-        if (r.episode == null) { var ep = toInt(node.episode != null ? node.episode : node.episode_number); if (ep != null && ep >= 1) r.episode = ep; }
+        var hasPlayShape = !!(node.url || node.title || node.quality || node.timeline);
+        if (r.season == null) {
+          var sRaw = node.season != null ? node.season : (node.season_number != null ? node.season_number : (hasPlayShape ? node.s : null));
+          var s = toInt(sRaw);
+          if (s != null && s >= 1) r.season = s;
+        }
+        if (r.episode == null) {
+          var eRaw = node.episode != null ? node.episode : (node.episode_number != null ? node.episode_number : (hasPlayShape ? node.e : null));
+          var ep = toInt(eRaw);
+          if (ep != null && ep >= 1) r.episode = ep;
+        }
         if (r.tvId == null && node.tv_id != null) { var tv = toInt(node.tv_id); if (tv != null) r.tvId = tv; }
         if (r.tmdbId == null && node.tmdb_id != null) { var tm = toInt(node.tmdb_id); if (tm != null) r.tmdbId = tm; }
+        if (r.tvdbId == null && node.tvdb_id != null) { var td = toInt(node.tvdb_id); if (td != null) r.tvdbId = td; }
         if (r.imdbId == null && typeof node.imdb_id === 'string' && node.imdb_id.indexOf('tt') === 0) r.imdbId = node.imdb_id;
         if (r.rawSegments == null && node.segments) r.rawSegments = node.segments;
 
@@ -2954,6 +3072,44 @@
         if (this._tickIv) { clearInterval(this._tickIv); this._tickIv = null; }
       },
 
+      findVideo: function () {
+        try {
+          if (window.Lampa && Lampa.PlayerVideo && typeof Lampa.PlayerVideo.video === 'function') {
+            var pv = Lampa.PlayerVideo.video();
+            if (pv && pv.tagName === 'VIDEO') return pv;
+          }
+        } catch (e) {}
+        if (this.video && this.video.parentNode) return this.video;
+        var v = document.querySelector('.player video');
+        if (v) return v;
+        if (this.video) {
+          var all = document.querySelectorAll('video');
+          for (var i = 0; i < all.length; i++) {
+            if (isNaN(all[i].duration) || all[i].duration > 240) return all[i];
+          }
+        }
+        return null;
+      },
+
+      rebindVideo: function (v) {
+        if (!v || v === this.video) return;
+        if (this.video) {
+          if (this.onTime) { try { this.video.removeEventListener('timeupdate', this.onTime); } catch (e) {} }
+          if (this.onDur) {
+            try { this.video.removeEventListener('durationchange', this.onDur); } catch (e) {}
+            try { this.video.removeEventListener('loadedmetadata', this.onDur); } catch (e) {}
+          }
+        }
+        this.video = v;
+        try { this.src = v.currentSrc || v.src || this.src; } catch (e) {}
+        if (this.onTime) { try { v.addEventListener('timeupdate', this.onTime); } catch (e) {} }
+        if (this.onDur) {
+          try { v.addEventListener('durationchange', this.onDur); } catch (e) {}
+          try { v.addEventListener('loadedmetadata', this.onDur); } catch (e) {}
+        }
+        this.rebuild();
+      },
+
       init: function () {
         var self = this;
         var hasPlayerEv = false;
@@ -2966,6 +3122,7 @@
               self.payload = e;
               UI.bindPanelEvents();
               self.startWatchdog();
+              setTimeout(function () { self.tick(); }, 150);
               log('Player.start');
             });
             Lampa.Player.listener.follow('destroy', function () {
@@ -2974,6 +3131,36 @@
               log('Player.destroy');
               self.reset();
             });
+          }
+        } catch (e) {}
+        try {
+          if (Lampa.PlayerVideo && Lampa.PlayerVideo.listener) {
+            Lampa.PlayerVideo.listener.follow('loadeddata', function () {
+              if (!self.playerActive) return;
+              var pv = self.findVideo();
+              if (pv && self.video && pv !== self.video) {
+                var curMeta = Meta.resolve(self.payload);
+                var curSig = self.metaSig(curMeta);
+                if (curSig && self.metaKey && curSig === self.metaKey) {
+                  self.rebindVideo(pv);
+                  return;
+                }
+              }
+              self.tick();
+            });
+          }
+        } catch (e) {}
+        try {
+          if (Lampa.PlayerPanel && Lampa.PlayerPanel.listener) {
+            var onStreamSwitch = function () {
+              setTimeout(function () {
+                if (!self.playerActive || !self.video) return;
+                var pv = self.findVideo();
+                if (pv && pv !== self.video) self.rebindVideo(pv);
+              }, 350);
+            };
+            Lampa.PlayerPanel.listener.follow('quality', onStreamSwitch);
+            Lampa.PlayerPanel.listener.follow('flow', onStreamSwitch);
           }
         } catch (e) {}
         if (!hasPlayerEv) {
@@ -3072,13 +3259,7 @@
         try {
           if (!S.enabled()) { if (this.video) this.reset(); return; }
 
-          var v = (this.video && this.video.parentNode) ? this.video : document.querySelector('.player video');
-          if (!v && this.video) {
-            var all = document.querySelectorAll('video');
-            for (var i = 0; i < all.length; i++) {
-              if (isNaN(all[i].duration) || all[i].duration > 240) { v = all[i]; break; }
-            }
-          }
+          var v = this.findVideo();
           if (!v) { if (this.video) this.reset(); return; }
 
           var src = '';
@@ -3099,7 +3280,17 @@
 
           var same = v === this.video && (!src || !this.src || src === this.src);
           if (!same) {
-            if (!v.paused && v.currentTime > 0.2 && !v.ended) this.begin(v, src);
+            if (this.video && v !== this.video) {
+              var m2 = Meta.resolve(this.payload);
+              var s2 = this.metaSig(m2);
+              if (s2 && this.metaKey && s2 === this.metaKey) {
+                this.rebindVideo(v);
+                return;
+              }
+            }
+            if ((!v.paused && v.currentTime > 0.2 && !v.ended) || (this.playerActive && v.readyState >= 1 && !v.ended)) {
+              this.begin(v, src);
+            }
             return;
           }
 
@@ -3338,6 +3529,16 @@
           return;
         }
 
+        if (UI.isNativeSkipVisible()) {
+          if (this.activeKey !== null || UI.visible) {
+            this.activeKey = null;
+            this.activeSeg = null;
+            this.activeMode = null;
+            UI.hide();
+          }
+          return;
+        }
+
         var mode = this.modeFor(seg);
         if (mode === 'off') {
           if (this.activeKey !== null || UI.visible) {
@@ -3464,9 +3665,18 @@
           } catch (e) {}
         }
 
-        var d = this.validDur(this.video);
+        var vRef = this.video;
+        var wasPlaying = !vRef.paused && !vRef.ended;
+        var d = this.validDur(vRef);
         var target = d ? Math.min(seg.end, Math.max(0, d - 0.5)) : seg.end;
-        try { this.video.currentTime = target; } catch (e) {}
+        try { vRef.currentTime = target; } catch (e) {}
+        if (wasPlaying) {
+          setTimeout(function () {
+            if (self.video === vRef && vRef.paused && !vRef.ended) {
+              try { var pr = vRef.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {}
+            }
+          }, 150);
+        }
         log('пропущено:', seg.type, rnd(fromTime) + 's -> ' + rnd(target) + 's [' + seg.source + ']');
 
         this.lastUndo = { fromTime: fromTime, targetTime: target, expiresAt: Date.now() + 60000 };
