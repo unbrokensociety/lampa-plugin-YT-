@@ -135,9 +135,7 @@
   }
   function compactMobileEnabled() { return get('nova_lumio_compact_mobile', true) !== false; }
   function unwatchedChipEnabled() { return get('nova_lumio_unwatched_chip', true) !== false; }
-  function reverseChipEnabled() { return get('nova_lumio_reverse_chip', true) !== false; }
   var ui_unwatched_only = false;
-  var ui_reverse_order = false;
 
   function liteMode() {
     var mode = String(get('nova_lumio_lite', 'auto') || 'auto');
@@ -294,9 +292,6 @@
     nova_skin_voice_sub_err: { ru: 'Возникла ошибка', uk: 'Виникла помилка', en: 'An error occurred' },
     nova_skin_open_folder: { ru: 'Открыть', uk: 'Відкрити', en: 'Open' },
     nova_skin_mark_upto: { ru: 'Отметить до этой серии', uk: 'Позначити до цієї серії', en: 'Mark up to this episode' },
-    nova_skin_reverse_chip: { ru: 'Сначала новые', uk: 'Спочатку нові', en: 'Newest first' },
-    nova_skin_set_reverse: { ru: 'Кнопка «Сначала новые»', uk: 'Кнопка «Спочатку нові»', en: 'Newest first button' },
-    nova_skin_set_reverse_descr: { ru: 'Показывать в сериале кнопку обратного порядка серий', uk: 'Показувати в серіалі кнопку зворотного порядку серій', en: 'Show a chip in series to reverse episode order' },
     nova_skin_unwatched_chip: { ru: 'Непросмотренные', uk: 'Непереглянуті', en: 'Unwatched' },
     nova_skin_set_unwatched: { ru: 'Фильтр непросмотренных', uk: 'Фільтр непереглянутих', en: 'Unwatched filter' },
     nova_skin_set_unwatched_descr: { ru: 'Показывать в сериале кнопку скрытия просмотренных серий', uk: 'Показувати в серіалі кнопку приховування переглянутих серій', en: 'Show a chip in series to hide watched episodes' },
@@ -1162,8 +1157,55 @@
     return '';
   }
 
+  function lumioFilterText() {
+    if (!root) return '';
+    try {
+      return root.find('.nexus-serial-filter__value').first().text().trim();
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function lumioActiveVoice() {
+    if (groups && groups.voice && groups.voice.subtitle) return groups.voice.subtitle;
+    var txt = lumioFilterText();
+    if (!txt) return '';
+    var parts = txt.split('/');
+    for (var i = 0; i < parts.length; i++) {
+      var p = parts[i].trim();
+      if (!p) continue;
+      if (/(?:сезон|season|серия|серія|episode)/i.test(p)) continue;
+      return p;
+    }
+    return '';
+  }
+
   function seasonNumber() {
-    return groups.season ? digits(groups.season.subtitle) : 0;
+    if (groups && groups.season) {
+      var gNum = digits(groups.season.subtitle);
+      if (gNum > 0) return gNum;
+    }
+    if (host) {
+      try {
+        var markTxt = $(host).find('.lumio-prestige__episode-mark span').first().text().trim();
+        var mNum = digits(markTxt);
+        if (mNum > 0) return mNum;
+      } catch (e) {}
+    }
+    var flt = lumioFilterText();
+    if (flt) {
+      var sm = flt.match(/(\d+)\s*(?:сезон|season)/i) || flt.match(/^\s*S?(\d+)\b/i);
+      if (sm) {
+        var fNum = parseInt(sm[1], 10) || 0;
+        if (fNum > 0) return fNum;
+      }
+    }
+    if (items && items.length) {
+      for (var i = 0; i < items.length; i++) {
+        if (items[i] && items[i].season > 0) return items[i].season;
+      }
+    }
+    return 0;
   }
 
   function partTitle(value) {
@@ -2089,6 +2131,8 @@
     if (infoTxt && meta.indexOf(infoTxt) === -1) meta.push(infoTxt);
     if (audioTxt && meta.indexOf(audioTxt) === -1) meta.push(audioTxt);
 
+    var seasonMark = origin.find('.lumio-prestige__episode-mark span').text().trim();
+    var cardSeason = digits(seasonMark) || 0;
     var epMark = origin.find('.lumio-prestige__episode-mark b').text().trim();
     var epNum = digits(epMark);
     var rawBadge = origin.find('.lumio-prestige__badge').text().trim();
@@ -2097,30 +2141,36 @@
     var bgUrl = extractBgUrl(mediaEl);
     var picImg = origin.find('.lumio-prestige__media img').first();
     var titleTxt = origin.find('.lumio-prestige__title').text().trim();
+    if (!epNum && isEpisode) epNum = digits(titleTxt);
     var soon = soonCard(origin);
 
     var line = origin.find('.time-line').first();
     var hash = line.attr('data-hash') || '';
     var tempItem = {
       hash: hash,
+      season: cardSeason,
       num: epNum || index + 1,
       title: titleTxt,
-      voice: voiceTxt || (groups && groups.voice && groups.voice.subtitle) || '',
+      voice: voiceTxt || lumioActiveVoice(),
       folder: isFolder
     };
     if (!hash && !isFolder) hash = resolveLumioHash(tempItem);
     var beholdHash = !isFolder ? resolveLumioBeholdHash(tempItem) : '';
 
-    var percent = 0;
-    if (hash) {
-      var tlView = viewLumioTimeline(tempItem, hash);
-      percent = (tlView && tlView.percent) || 0;
-    }
-    if (!percent) {
-      var progBar = origin.find('.lumio-prestige__progress i').first();
+    var progWrap = origin.find('.lumio-prestige__progress').first();
+    var progVisible = !progWrap.length || progWrap.hasClass('nexus-progress--visible') || progWrap.hasClass('nexus-progress--done');
+    var domPercent = 0;
+    if (progVisible) {
+      var progBar = progWrap.length ? progWrap.find('i').first() : origin.find('.lumio-prestige__progress i').first();
       var rawStyle = progBar.length ? (progBar.attr('style') || '') : (line.children('div').first().attr('style') || '');
       var raw = rawStyle.match(/([\d.]+)%/);
-      if (raw) percent = parseFloat(raw[1]) || 0;
+      if (raw) domPercent = parseFloat(raw[1]) || 0;
+    }
+
+    var percent = domPercent;
+    if (!percent && hash) {
+      var tlView = viewLumioTimeline(tempItem, hash);
+      percent = (tlView && tlView.percent) || 0;
     }
     if (percent > 0 && !line.length) {
       line = synthTimeLine(percent);
@@ -2135,6 +2185,7 @@
       index: index,
       folder: isFolder,
       soon: soon,
+      season: cardSeason,
       percent: percent,
       hash: hash,
       beholdHash: beholdHash,
@@ -2302,6 +2353,7 @@
     var total = 0;
     var planned = 0;
     list.forEach(function (item) {
+      if (item.folder) return;
       planned++;
       if (item.soon) return;
       total++;
@@ -2315,7 +2367,7 @@
     if (!full || !full.length) return null;
 
     var list = full.filter(function (item) {
-      return !item.soon;
+      return !item.soon && !item.folder;
     });
     if (!list.length) return null;
 
@@ -2355,6 +2407,11 @@
     try { item.origin.trigger('hover:enter'); } catch (e) {}
   }
 
+  function itemSeasonNumber(item) {
+    if (item && item.season > 0) return item.season;
+    return seasonNumber();
+  }
+
   function resolveLumioHash(item) {
     if (!item) return '';
     if (item.hash) return item.hash;
@@ -2363,9 +2420,9 @@
       var isTv = serial || !!(movie.name || movie.number_of_seasons);
       if (isTv) {
         var serialName = movie.original_name || movie.original_title || movie.name || movie.title || movie.id || '';
-        if (!serialName) return '';
-        var seasonNum = seasonNumber() || 1;
-        var epNum = item.num || 1;
+        var seasonNum = itemSeasonNumber(item);
+        var epNum = item.num || 0;
+        if (!serialName || !seasonNum || !epNum) return '';
         return Lampa.Utils.hash([seasonNum, seasonNum > 10 ? ':' : '', epNum, serialName].join(''));
       }
       var movieName = movie.original_title || movie.original_name || movie.title || movie.name || movie.id || '';
@@ -2382,9 +2439,11 @@
       var meta = null;
       if (typeof Lampa.Timeline.link === 'function' && movie) {
         var isTv = serial || !!(movie.name || movie.number_of_seasons);
-        var sNum = isTv ? (seasonNumber() || 1) : 0;
+        var sNum = isTv ? itemSeasonNumber(item) : 0;
         var eNum = isTv && item ? (item.num || 0) : 0;
-        meta = Lampa.Timeline.link(movie, sNum, eNum);
+        if (!isTv || (sNum > 0 && eNum > 0)) {
+          meta = Lampa.Timeline.link(movie, sNum, eNum);
+        }
       }
       return meta ? Lampa.Timeline.view(hash, meta) : Lampa.Timeline.view(hash);
     } catch (e) {
@@ -2402,10 +2461,11 @@
         ? (movie.original_name || movie.original_title || movie.name || movie.title || movie.id || '')
         : (movie.original_title || movie.original_name || movie.title || movie.name || movie.id || '');
       if (!baseName) return item.hash || '';
-      var voiceName = item.voice || (groups && groups.voice && groups.voice.subtitle) || item.title || '';
+      var voiceName = item.voice || lumioActiveVoice() || item.title || '';
       if (isTv) {
-        var seasonNum = seasonNumber() || 1;
-        var epNum = item.num || 1;
+        var seasonNum = itemSeasonNumber(item);
+        var epNum = item.num || 0;
+        if (!seasonNum || !epNum) return '';
         return Lampa.Utils.hash([seasonNum, seasonNum > 10 ? ':' : '', epNum, baseName, voiceName].join(''));
       }
       return Lampa.Utils.hash(baseName + voiceName);
@@ -2703,9 +2763,9 @@
       html: item.origin,
       element: {
         title: item.title,
-        season: serial ? (seasonNumber() || 1) : undefined,
+        season: serial ? (itemSeasonNumber(item) || 1) : undefined,
         episode: serial ? item.num : undefined,
-        translate_voice: item.voice || (groups && groups.voice && groups.voice.subtitle) || '',
+        translate_voice: item.voice || lumioActiveVoice() || '',
         translate_episode_end: serial ? items.length : undefined,
         mark: function () { markLumioItem(item); refreshMarks(); },
         unmark: function () { unmarkLumioItem(item); refreshMarks(); },
@@ -3634,7 +3694,7 @@
     var hint = [];
     var source = splitSourceName(sourceTitle()).name;
     if (source) hint.push(source);
-    var voice = groups.voice ? groups.voice.subtitle : '';
+    var voice = lumioActiveVoice();
     if (voice) hint.push(voice);
     ui.hero.find('.nova-hero__hint').text(hint.join(' \u00b7 '));
 
@@ -3722,14 +3782,14 @@
 
     var label = started ? text('nova_continue', 'nova_skin_continue') : text('nova_watch', 'nova_skin_watch');
     if (serial && target.numbered) {
-      label += ' \u00b7 S' + (seasonNumber() || 1) + ' E' + target.num;
+      label += ' \u00b7 S' + (itemSeasonNumber(target) || 1) + ' E' + target.num;
     }
     button.find('.nova-btn__label').text(label);
 
     var hint = [];
     var source = splitSourceName(sourceTitle()).name;
     if (source) hint.push(source);
-    var voice = groups.voice ? groups.voice.subtitle : '';
+    var voice = lumioActiveVoice();
     if (voice) hint.push(voice);
     ui.hero.find('.nova-hero__hint').text(hint.join(' \u00b7 '));
 
@@ -4230,20 +4290,6 @@
       } else if (ui_unwatched_only) {
         ui_unwatched_only = false;
       }
-    }
-
-    if (serial && !nav && reverseChipEnabled() && items.length >= 4) {
-      addChip('reverse', '', (ui_reverse_order ? '\u2193 ' : '\u2191 ') + label('nova_skin_reverse_chip'), {
-        active: ui_reverse_order,
-        action: function () {
-          ui_reverse_order = !ui_reverse_order;
-          ui_page = -1;
-          signature = '';
-          draw();
-        }
-      });
-    } else if (ui_reverse_order) {
-      ui_reverse_order = false;
     }
 
     if (!nav && !ui_unwatched_only && items.length > JUMP_FROM) {
@@ -4897,8 +4943,9 @@
       items.length,
       nav ? 'nav' : 'files',
       sourceTitle(),
-      groups.season ? groups.season.subtitle : '',
-      groups.voice ? groups.voice.subtitle : '',
+      seasonNumber() || (groups.season ? groups.season.subtitle : ''),
+      lumioActiveVoice(),
+      ui_unwatched_only ? 1 : 0,
       extrasStamp(),
       viewMode(),
       ui_open,
@@ -5046,13 +5093,12 @@
 
     stopCardWatchers();
     ui.list.empty();
-    var displayList = (serial && !nav && ui_reverse_order && reverseChipEnabled()) ? list.slice().reverse() : list;
-    displayList.forEach(function (item, pos) {
+    list.forEach(function (item) {
       if (filterUnwatched && !item.folder && isSeen(item)) {
         item.card = null;
         return;
       }
-      if (!filterUnwatched && paged && (pos < start || pos > end)) {
+      if (!filterUnwatched && paged && (item.index < start || item.index > end)) {
         item.card = null;
         return;
       }
@@ -5171,7 +5217,6 @@
     clearTimeout(switch_guard_timer);
     lockStopWatch();
     ui_unwatched_only = false;
-    ui_reverse_order = false;
     if (typeof cancelStreamResolve === 'function') { try { cancelStreamResolve(); } catch (e) {} }
     loadingStop();
     forget();
@@ -5600,20 +5645,6 @@
         },
         onChange: function () {
           if (!unwatchedChipEnabled()) ui_unwatched_only = false;
-          signature = '';
-          draw();
-        }
-      });
-
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: { name: 'nova_lumio_reverse_chip', type: 'trigger', default: true },
-        field: {
-          name: label('nova_skin_set_reverse'),
-          description: label('nova_skin_set_reverse_descr')
-        },
-        onChange: function () {
-          if (!reverseChipEnabled()) ui_reverse_order = false;
           signature = '';
           draw();
         }
