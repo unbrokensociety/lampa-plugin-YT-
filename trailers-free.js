@@ -1,11 +1,13 @@
 (function () {
     'use strict';
 
-    var PLUGIN_VERSION = '5.0.0';
+    var PLUGIN_VERSION = '6.0.0';
     var KINOCHECK_BASE = 'https://api.kinocheck.com';
     var KINOCHECK_API = KINOCHECK_BASE + '/trailers';
     var VIDEO_CACHE_LIMIT = 120;
     var TITLE_CACHE_LIMIT = 120;
+    var REACTION_CACHE_LIMIT = 120;
+    var MAX_SINGLE_PLAYLIST = 6;
     var WATCHED_LIMIT = 200;
     var SHELF_TTL_MS = 12 * 60 * 1000;
     var PREFETCH_DELAY_MS = 450;
@@ -15,11 +17,16 @@
     var video_cache_keys = [];
     var title_cache = {};
     var title_cache_keys = [];
+    var reaction_cache = {};
+    var reaction_cache_keys = [];
     var inflight_videos = {};
     var shelf_cache = {};
     var prefetch_timer = null;
     var prefetch_net = null;
     var prefetch_key = null;
+    var activePlayback = null;
+    var endScreenNode = null;
+    var endScreenTimer = null;
 
     var REGION_MAP = {
         uk: 'UA',
@@ -183,6 +190,30 @@
 
     function isLocalizeKcEnabled() {
         return storageBool('ft_localize_kc', true);
+    }
+
+    function getEndScreenMode() {
+        var m = storageGet('ft_end_screen', 'auto_8');
+        if (m === 'auto_5' || m === 'auto_8' || m === 'manual' || m === 'off') return m;
+        return 'auto_8';
+    }
+
+    function isEndScreenEnabled() {
+        return getEndScreenMode() !== 'off';
+    }
+
+    function isCubReactionsEnabled() {
+        return storageBool('ft_cub_reactions', true);
+    }
+
+    function isShowCubShelf() {
+        return storageBool('ft_show_cub', true);
+    }
+
+    function getCubBaseUrl() {
+        var proto = (Lampa.Utils && typeof Lampa.Utils.protocol === 'function') ? Lampa.Utils.protocol() : 'https://';
+        var domain = (Lampa.Manifest && Lampa.Manifest.cub_domain) ? Lampa.Manifest.cub_domain : 'cub.red';
+        return proto + domain;
     }
 
     function formatIsoDate(offsetDays) {
@@ -361,15 +392,116 @@
         return list;
     }
 
+    var RE_SHORTS = /(#shorts?\b|\byoutube\s*shorts?\b|\byoutubeshorts\b|\bshorts\b|шортс|\btiktok\b|#tiktok|\breels\b|\bvertical\b|\b9\s*:\s*16\b|\b15[\s-]*sec\b|\b30[\s-]*sec\b|\b15s\b|\b30s\b|\bcountdown\b)/i;
+    var RE_JUNK_PROMO = /(\btv\s*spot\b|\bspot\s*#?\d*\b|\bpromo\b|\bcommercial\b|behind\s+the\s+scenes|featurette|making\s+of|\binterview\b|интервью|о\s+с[ъь]емках|о\s+съёмках|за\s+кадром|\bbloopers\b|gag\s+reel|deleted\s+scene|extended\s+clip|movie\s+clip|official\s+clip|sneak\s+peek|opening\s+scene|ending\s+explained|easter\s+eggs|\bbreakdown\b|\breaction\b|\breview\b|\bsoundtrack\b|music\s+video|lyric\s+video|kinocheck\s+news|\btop\s*10\b|\brecap\b|отрывок|сцена\s+из\s+фильма|tickets\s+on\s+sale|get\s+tickets|buy\s+tickets|в\s+кино\s+с|билеты\s+в\s+продаже)/i;
+    var RE_STRONG_TRAILER = /(official\s+(main\s+|final\s+)?trailer|main\s+trailer|final\s+trailer|официальный\s+трейлер|дублированный\s+трейлер|русский\s+трейлер|український\s+трейлер)/i;
+
+    function isShortVideo(v) {
+        if (!v) return false;
+        var name = v.name ? String(v.name) : '';
+        if (RE_SHORTS.test(name)) return true;
+        if (v.url && String(v.url).indexOf('/shorts/') !== -1) return true;
+        return false;
+    }
+
+    function isPromoOrJunkVideo(v) {
+        if (!v) return false;
+        var name = v.name ? String(v.name) : '';
+        if (RE_STRONG_TRAILER.test(name)) return false;
+        if (RE_JUNK_PROMO.test(name)) return true;
+        var t = v.type ? String(v.type) : '';
+        if (t === 'Clip' || t === 'Featurette' || t === 'Behind the Scenes' || t === 'Bloopers' || t === 'Opening Credits') {
+            return true;
+        }
+        return false;
+    }
+
     function filterVideoTypes(list) {
         if (!list || !list.length) return [];
-        if (!isOnlyTrailersEnabled()) return list;
-        var filtered = [];
-        for (var i = 0; i < list.length; i++) {
-            var t = list[i] && list[i].type ? String(list[i].type) : '';
-            if (t === 'Trailer' || t === 'Teaser') filtered.push(list[i]);
+        var onlyTrailers = isOnlyTrailersEnabled();
+        var tier1 = [];
+        var tier2 = [];
+        var tier3 = [];
+        var i, v, t, isShort, isJunk;
+
+        for (i = 0; i < list.length; i++) {
+            v = list[i];
+            if (!v || !v.key) continue;
+            t = v.type ? String(v.type) : '';
+            isShort = isShortVideo(v);
+            isJunk = isPromoOrJunkVideo(v);
+
+            if (!isShort) tier3.push(v);
+
+            if (onlyTrailers) {
+                if ((t === 'Trailer' || t === 'Teaser') && !isShort) {
+                    tier2.push(v);
+                    if (!isJunk) tier1.push(v);
+                }
+            } else {
+                if (!isShort && !isJunk) tier1.push(v);
+            }
         }
-        return filtered.length ? filtered : list;
+
+        if (tier1.length) return tier1;
+        if (tier2.length) return tier2;
+        if (tier3.length) return tier3;
+        return list;
+    }
+
+    var CUB_REACTION_ICONS = {
+        fire: '🔥',
+        nice: '👍',
+        think: '🤔',
+        bore: '😴',
+        shit: '💩'
+    };
+
+    function formatCubReactions(rawList) {
+        if (!rawList || !rawList.length) return [];
+        var copy = [];
+        for (var i = 0; i < rawList.length; i++) {
+            var item = rawList[i];
+            if (item && item.type && CUB_REACTION_ICONS[item.type] && Number(item.counter) > 0) {
+                copy.push({
+                    type: item.type,
+                    icon: CUB_REACTION_ICONS[item.type],
+                    counter: Number(item.counter)
+                });
+            }
+        }
+        copy.sort(function (a, b) { return b.counter - a.counter; });
+        return copy.slice(0, 3);
+    }
+
+    function fetchCubReactions(net, card, cb) {
+        if (!isCubReactionsEnabled() || !card) {
+            cb([]);
+            return;
+        }
+        var cardId = card.is_kinocheck ? card.tmdb_id : card.id;
+        if (!cardId) {
+            cb([]);
+            return;
+        }
+        var mediaType = isCardTv(card) ? 'tv' : 'movie';
+        var key = mediaType + '_' + cardId;
+        if (Object.prototype.hasOwnProperty.call(reaction_cache, key)) {
+            cb(reaction_cache[key]);
+            return;
+        }
+        var req = net || new Lampa.Reguest();
+        var url = getCubBaseUrl() + '/api/reactions/get/' + key;
+        req.silent(url, function (json) {
+            var parsed = json && json.result ? formatCubReactions(json.result) : [];
+            lruSet(reaction_cache, reaction_cache_keys, REACTION_CACHE_LIMIT, key, parsed);
+            cb(parsed);
+        }, function () {
+            lruSet(reaction_cache, reaction_cache_keys, REACTION_CACHE_LIMIT, key, []);
+            cb([]);
+        }, false, {
+            timeout: 5000
+        });
     }
 
     function lruSet(map, keys, limit, key, value) {
@@ -401,6 +533,8 @@
         video_cache_keys = [];
         title_cache = {};
         title_cache_keys = [];
+        reaction_cache = {};
+        reaction_cache_keys = [];
         inflight_videos = {};
         shelf_cache = {};
         if (clearWatched) storageSet('ft_watched_ids', []);
@@ -543,6 +677,9 @@
         if (isShowAnime()) {
             addDef('ft_anime', 'anime', 'tmdb/anime');
         }
+        if (isShowCubShelf() && Lampa.Api && Lampa.Api.sources && Lampa.Api.sources.cub && typeof Lampa.Api.sources.cub.list === 'function') {
+            addDef('ft_cub_popular', 'cub_popular', 'cub/popular');
+        }
         if (isShowKinocheck()) {
             addDef('ft_kinocheck_trending', 'kinocheck_trending', 'kinocheck/trending');
             addDef('ft_kinocheck_latest', 'kinocheck_latest', 'kinocheck/latest');
@@ -552,6 +689,29 @@
 
     function fetchSource(net, url, page, resolve, reject) {
         var p = page || 1;
+        if (url === 'cub/popular') {
+            if (Lampa.Api && Lampa.Api.sources && Lampa.Api.sources.cub && typeof Lampa.Api.sources.cub.list === 'function') {
+                try {
+                    Lampa.Api.sources.cub.list({ url: 'now_playing', page: p }, function (json) {
+                        if (json && json.results && json.results.length) {
+                            resolve({
+                                page: json.page || p,
+                                total_pages: json.total_pages || 1,
+                                results: filterTmdbResults(json.results, true)
+                            });
+                        } else {
+                            reject();
+                        }
+                    }, reject);
+                } catch (e) {
+                    reject();
+                }
+            } else {
+                reject();
+            }
+            return;
+        }
+
         if (url === 'kinocheck/trending' || url === 'kinocheck/latest') {
             var kcType = url === 'kinocheck/trending' ? 'trending' : 'latest';
             var kcUrl = KINOCHECK_API + '/' + kcType + '?language=' + getKinocheckLang() + '&page=' + p + '&limit=20';
@@ -874,15 +1034,42 @@
         return results[0];
     }
 
+    function scoreVideoRelevance(v, targetLang) {
+        if (!v) return -999;
+        var score = 0;
+        var vLang = v.iso_639_1 ? normalizeLangCode(v.iso_639_1) : '';
+        if (vLang === targetLang) score += 100;
+        else if (vLang === 'uk' || vLang === 'ru') score += 50;
+        else if (vLang === 'en') score += 30;
+        else if (vLang) score += 10;
+
+        if (v.type === 'Trailer') score += 40;
+        else if (v.type === 'Teaser') score += 20;
+
+        if (v.official) score += 15;
+        if (v.name && RE_STRONG_TRAILER.test(String(v.name))) score += 12;
+        if (isShortVideo(v)) score -= 120;
+        else if (isPromoOrJunkVideo(v)) score -= 40;
+        return score;
+    }
+
     function sortVideosForPlaylist(results, best) {
         var ordered = [];
+        var rest = [];
         var i;
+        var targetLang = getContentLang();
         if (!results || !results.length) return ordered;
         if (best && best.key) ordered.push(best);
         for (i = 0; i < results.length; i++) {
             if (!best || results[i].key !== best.key) {
-                ordered.push(results[i]);
+                rest.push(results[i]);
             }
+        }
+        rest.sort(function (a, b) {
+            return scoreVideoRelevance(b, targetLang) - scoreVideoRelevance(a, targetLang);
+        });
+        for (i = 0; i < rest.length && ordered.length < MAX_SINGLE_PLAYLIST; i++) {
+            ordered.push(rest[i]);
         }
         return ordered;
     }
@@ -1034,6 +1221,11 @@
         formatViews: formatViews,
         formatReleaseLabel: formatReleaseLabel,
         buildMarathonPlaylist: buildMarathonPlaylist,
+        isShortVideo: isShortVideo,
+        isPromoOrJunkVideo: isPromoOrJunkVideo,
+        scoreVideoRelevance: scoreVideoRelevance,
+        formatCubReactions: formatCubReactions,
+        fetchCubReactions: fetchCubReactions,
         _hasInflight: function (key) { return Boolean(inflight_videos[key]); }
     };
 
@@ -1061,10 +1253,326 @@
         return prefix + star + (v.name || fallbackTitle || 'Trailer');
     }
 
-    function playPreparedPlaylist(playlist) {
+    function buildFullCardPayload(card) {
+        if (!card) return null;
+        var isKc = Boolean(card.is_kinocheck);
+        var cardId = isKc ? card.tmdb_id : card.id;
+        if (!cardId) return null;
+        var isTv = isCardTv(card);
+        return {
+            id: cardId,
+            method: isTv ? 'tv' : 'movie',
+            card: isKc
+                ? { id: cardId, title: card.title, name: card.title, media_type: isTv ? 'tv' : 'movie' }
+                : card
+        };
+    }
+
+    function openMoviePage(card) {
+        var info = buildFullCardPayload(card);
+        if (!info) return false;
+        Lampa.Activity.push({
+            url: '',
+            component: 'full',
+            id: info.id,
+            method: info.method,
+            card: info.card,
+            source: 'tmdb'
+        });
+        return true;
+    }
+
+    function addCardToWatchLater(card) {
+        var info = buildFullCardPayload(card);
+        if (!info || !Lampa.Favorite || typeof Lampa.Favorite.add !== 'function') return false;
+        try {
+            Lampa.Favorite.add('wath', info.card);
+            if (Lampa.Noty && Lampa.Noty.show) {
+                Lampa.Noty.show(Lampa.Lang.translate('ft_bookmarked'));
+            }
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function closeEndScreen(restorePrev) {
+        if (endScreenTimer) {
+            clearInterval(endScreenTimer);
+            endScreenTimer = null;
+        }
+        var prevCtrl = endScreenNode && endScreenNode._prevController ? endScreenNode._prevController : 'content';
+        if (endScreenNode) {
+            try { endScreenNode.remove(); } catch (e) {}
+            endScreenNode = null;
+        }
+        if (restorePrev && Lampa.Controller && Lampa.Controller.toggle) {
+            try { Lampa.Controller.toggle(prevCtrl); } catch (e) {}
+        }
+    }
+
+    function showEndScreen(ctx) {
+        if (!ctx || !ctx.card || !isEndScreenEnabled()) return;
+        closeEndScreen(false);
+
+        var card = ctx.card;
+        var nextCard = ctx.nextCard || null;
+        var allVideos = ctx.allVideos || [];
+        var prevCtrl = ctx.prevController || 'content';
+        var titleText = card.title || card.name || 'Trailer';
+        var yearStr = (card.release_date || card.first_air_date || '').slice(0, 4);
+        var vote = card.vote_average ? Number(card.vote_average) : 0;
+        var rateStr = (isFinite(vote) && vote >= 0.1) ? ('★ ' + vote.toFixed(1)) : '';
+        var typeStr = isCardTv(card) ? 'TV' : '';
+        var metaParts = [];
+        if (typeStr) metaParts.push(typeStr);
+        if (yearStr) metaParts.push(yearStr);
+        if (rateStr) metaParts.push(rateStr);
+
+        var bgUrl = '';
+        if (card.is_kinocheck) {
+            bgUrl = card.thumbnail || card.youtube_thumbnail || '';
+        } else if (card.backdrop_path && Lampa.Api && Lampa.Api.img) {
+            bgUrl = Lampa.Api.img(card.backdrop_path, 'w780');
+        }
+        var posterUrl = '';
+        if (!card.is_kinocheck && card.poster_path && Lampa.Api && Lampa.Api.img) {
+            posterUrl = Lampa.Api.img(card.poster_path, 'w300');
+        }
+
+        var isLite = storageField('light_version', false);
+        var overlay = $('<div class="ft-endscreen' + (isLite ? ' ft-endscreen--lite' : '') + '"></div>');
+        overlay._prevController = prevCtrl;
+
+        var safeBg = bgUrl ? String(bgUrl).replace(/['"()]/g, '') : '';
+        var bgHtml = safeBg ? ('<div class="ft-endscreen__bg" style="background-image:url(' + safeBg + ')"></div>') : '';
+        var posterHtml = posterUrl ? ('<div class="ft-endscreen__poster"><img src="' + String(posterUrl).replace(/"/g, '') + '"></div>') : '';
+        var overviewText = card.overview ? shortText(card.overview, 180) : '';
+
+        overlay.html(
+            bgHtml +
+            '<div class="ft-endscreen__shade"></div>' +
+            '<div class="ft-endscreen__box">' +
+                '<div class="ft-endscreen__head">' +
+                    posterHtml +
+                    '<div class="ft-endscreen__info">' +
+                        '<div class="ft-endscreen__eyebrow">' + Lampa.Lang.translate('ft_es_finished') + '</div>' +
+                        '<div class="ft-endscreen__title"></div>' +
+                        '<div class="ft-endscreen__meta"></div>' +
+                        '<div class="ft-endscreen__reactions"></div>' +
+                        (overviewText ? '<div class="ft-endscreen__descr"></div>' : '') +
+                    '</div>' +
+                '</div>' +
+                '<div class="ft-endscreen__countdown"></div>' +
+                '<div class="ft-endscreen__actions"></div>' +
+            '</div>'
+        );
+
+        overlay.find('.ft-endscreen__title').text(titleText);
+        if (metaParts.length) overlay.find('.ft-endscreen__meta').text(metaParts.join('  •  '));
+        if (overviewText) overlay.find('.ft-endscreen__descr').text(overviewText);
+
+        var reactBox = overlay.find('.ft-endscreen__reactions');
+        fetchCubReactions(null, card, function (reactions) {
+            if (!endScreenNode || endScreenNode !== overlay || !reactions || !reactions.length) return;
+            var parts = [];
+            for (var r = 0; r < reactions.length; r++) {
+                parts.push('<span class="ft-endscreen__react">' + reactions[r].icon + ' ' + formatViews(reactions[r].counter) + '</span>');
+            }
+            reactBox.html(parts.join(''));
+        });
+
+        var actionsBox = overlay.find('.ft-endscreen__actions');
+        var countdownBox = overlay.find('.ft-endscreen__countdown');
+
+        function stopCountdown() {
+            if (endScreenTimer) {
+                clearInterval(endScreenTimer);
+                endScreenTimer = null;
+            }
+            countdownBox.text('');
+        }
+
+        function addActionBtn(labelText, isPrimary, onPress) {
+            var btn = $('<div class="ft-endscreen__btn selector' + (isPrimary ? ' ft-endscreen__btn--primary' : '') + '"></div>');
+            btn.text(labelText);
+            btn.on('hover:enter click', function (e) {
+                if (e && e.stopPropagation) e.stopPropagation();
+                stopCountdown();
+                onPress();
+            });
+            btn.on('hover:focus', function () {
+                stopCountdown();
+            });
+            actionsBox.append(btn);
+            return btn;
+        }
+
+        var canOpenPage = Boolean(buildFullCardPayload(card));
+        if (canOpenPage) {
+            addActionBtn(
+                isCardTv(card) ? Lampa.Lang.translate('ft_es_open_tv') : Lampa.Lang.translate('ft_es_open_movie'),
+                true,
+                function () {
+                    closeEndScreen(false);
+                    openMoviePage(card);
+                }
+            );
+        }
+
+        if (nextCard && typeof ctx.onPlayNext === 'function') {
+            var nextTitle = shortText(nextCard.title || nextCard.name || '', 34);
+            var nextLabel = Lampa.Lang.translate('ft_es_next') + (nextTitle ? (': ' + nextTitle) : '');
+            addActionBtn(nextLabel, !canOpenPage, function () {
+                closeEndScreen(true);
+                ctx.onPlayNext(nextCard);
+            });
+        }
+
+        if (typeof ctx.onReplay === 'function') {
+            addActionBtn(Lampa.Lang.translate('ft_es_replay'), false, function () {
+                closeEndScreen(true);
+                ctx.onReplay();
+            });
+        }
+
+        if (allVideos.length > 1 && typeof ctx.onChooseVideos === 'function') {
+            addActionBtn(Lampa.Lang.translate('ft_es_more_videos') + ' (' + allVideos.length + ')', false, function () {
+                closeEndScreen(true);
+                ctx.onChooseVideos();
+            });
+        }
+
+        if (canOpenPage && Lampa.Favorite && typeof Lampa.Favorite.add === 'function') {
+            addActionBtn(Lampa.Lang.translate('ft_es_bookmark'), false, function () {
+                addCardToWatchLater(card);
+            });
+        }
+
+        addActionBtn(Lampa.Lang.translate('ft_es_close'), false, function () {
+            closeEndScreen(true);
+        });
+
+        $('body').append(overlay);
+        endScreenNode = overlay;
+
+        var mode = getEndScreenMode();
+        var autoSecs = mode === 'auto_5' ? 5 : (mode === 'auto_8' ? 8 : 0);
+        if (autoSecs > 0 && nextCard && typeof ctx.onPlayNext === 'function') {
+            var left = autoSecs;
+            var updateCd = function () {
+                countdownBox.text(Lampa.Lang.translate('ft_es_auto_next').replace('{sec}', left));
+            };
+            updateCd();
+            endScreenTimer = setInterval(function () {
+                left--;
+                if (left <= 0) {
+                    stopCountdown();
+                    closeEndScreen(true);
+                    ctx.onPlayNext(nextCard);
+                } else {
+                    updateCd();
+                }
+            }, 1000);
+        }
+
+        if (Lampa.Controller && Lampa.Controller.add) {
+            Lampa.Controller.add('ft_endscreen', {
+                toggle: function () {
+                    Lampa.Controller.collectionSet(overlay);
+                    Lampa.Controller.collectionFocus(actionsBox.find('.selector')[0] || false, overlay);
+                },
+                left: function () {
+                    stopCountdown();
+                    Navigator.move('left');
+                },
+                right: function () {
+                    stopCountdown();
+                    Navigator.move('right');
+                },
+                up: function () {
+                    stopCountdown();
+                    Navigator.move('up');
+                },
+                down: function () {
+                    stopCountdown();
+                    Navigator.move('down');
+                },
+                back: function () {
+                    closeEndScreen(true);
+                }
+            });
+            Lampa.Controller.toggle('ft_endscreen');
+        }
+    }
+
+    function bindPlayerEndScreen() {
+        if (!Lampa.Player || !Lampa.Player.listener || !Lampa.Player.listener.follow) return;
+
+        function triggerEndScreen(ctx) {
+            if (!ctx || ctx.handled) return;
+            ctx.handled = true;
+            activePlayback = null;
+            setTimeout(function () {
+                showEndScreen(ctx);
+            }, 180);
+        }
+
+        Lampa.Player.listener.follow('ended', function () {
+            if (!activePlayback || activePlayback.handled || activePlayback.isMarathon) return;
+            if (!isEndScreenEnabled()) return;
+            var ctx = activePlayback;
+            try {
+                if (Lampa.Player && typeof Lampa.Player.close === 'function') Lampa.Player.close();
+            } catch (e) {}
+            triggerEndScreen(ctx);
+        });
+
+        Lampa.Player.listener.follow('timeupdate', function (e) {
+            if (!activePlayback) return;
+            if (e && typeof e.current === 'number') activePlayback.lastTime = e.current;
+            if (e && typeof e.duration === 'number') activePlayback.lastDuration = e.duration;
+        });
+
+        Lampa.Player.listener.follow('destroy', function () {
+            if (!activePlayback) return;
+            var ctx = activePlayback;
+            if (ctx.handled) {
+                activePlayback = null;
+                return;
+            }
+            var nearEnd = ctx.lastDuration > 5 && ctx.lastTime >= (ctx.lastDuration - 3);
+            if (nearEnd && !ctx.isMarathon && isEndScreenEnabled()) {
+                triggerEndScreen(ctx);
+            } else {
+                activePlayback = null;
+            }
+        });
+    }
+
+    function playPreparedPlaylist(playlist, playbackCtx) {
         if (!playlist || !playlist.length) return;
         var appVer = Lampa.Manifest && Lampa.Manifest.app_digital ? Lampa.Manifest.app_digital : 0;
         var forceYt = getPlayerMode() === 'youtube';
+
+        var prevCtrl = 'content';
+        try {
+            if (Lampa.Controller && Lampa.Controller.enabled) {
+                var en = Lampa.Controller.enabled();
+                if (en && en.name) prevCtrl = en.name;
+            }
+        } catch (e) {}
+
+        if (playbackCtx) {
+            playbackCtx.prevController = prevCtrl;
+            playbackCtx.startedAt = Date.now();
+            playbackCtx.lastTime = 0;
+            playbackCtx.lastDuration = 0;
+            playbackCtx.handled = false;
+            activePlayback = playbackCtx;
+        } else {
+            activePlayback = null;
+        }
 
         if (!forceYt && appVer >= 183 && Lampa.Player && Lampa.Player.play) {
             Lampa.Player.play(playlist[0]);
@@ -1077,13 +1585,13 @@
         }
     }
 
-    function playVideoList(id, titleText, allVideos) {
+    function playVideoList(id, titleText, allVideos, playbackCtx) {
         if (!id) return;
         var label = titleText || 'Trailer';
         var primary = buildPlayerItem(id, label);
         var playlist = [primary];
 
-        if (allVideos && allVideos.length > 1) {
+        if (!isEndScreenEnabled() && allVideos && allVideos.length > 1) {
             playlist = [];
             for (var i = 0; i < allVideos.length; i++) {
                 var v = allVideos[i];
@@ -1093,7 +1601,7 @@
             }
             if (!playlist.length) playlist.push(primary);
         }
-        playPreparedPlaylist(playlist);
+        playPreparedPlaylist(playlist, playbackCtx || null);
     }
 
     function Trailer(data, params) {
@@ -1238,7 +1746,23 @@
             if (destroyed || !id) return;
             markWatched(data);
             this.updateWatchedBadge();
-            playVideoList(id, titleText || data.title || data.name, allVideos);
+            var nextCard = (params && typeof params.getNextCard === 'function') ? params.getNextCard(data) : null;
+            var playbackCtx = {
+                card: data,
+                videoId: id,
+                title: titleText || data.title || data.name,
+                allVideos: allVideos || [],
+                nextCard: nextCard,
+                isMarathon: false,
+                onPlayNext: (params && typeof params.onPlayCard === 'function') ? params.onPlayCard : null,
+                onReplay: function () {
+                    self.play(id, titleText, allVideos);
+                },
+                onChooseVideos: function () {
+                    self.openContextMenu();
+                }
+            };
+            playVideoList(id, titleText || data.title || data.name, allVideos, playbackCtx);
         };
 
         this.toggleWatched = function () {
@@ -1374,6 +1898,12 @@
                         view: true
                     });
                 }
+                if (data.tmdb_id && Lampa.Favorite && typeof Lampa.Favorite.add === 'function') {
+                    kcItems.push({
+                        title: Lampa.Lang.translate('ft_es_bookmark'),
+                        bookmark: true
+                    });
+                }
                 kcItems.push({
                     title: watchedLabel,
                     toggleWatched: true
@@ -1392,6 +1922,7 @@
                         if (item.play) self.play(data.id, data.title);
                         else if (item.marathon && params.onMarathon) params.onMarathon(data);
                         else if (item.view) self.openCard();
+                        else if (item.bookmark) addCardToWatchLater(data);
                         else if (item.toggleWatched) self.toggleWatched();
                         else if (item.search) Lampa.Search.open({ input: data.title || data.name });
                     },
@@ -1411,6 +1942,12 @@
                     items.push({
                         title: Lampa.Lang.translate('ft_marathon_from'),
                         marathon: true
+                    });
+                }
+                if (Lampa.Favorite && typeof Lampa.Favorite.add === 'function') {
+                    items.push({
+                        title: Lampa.Lang.translate('ft_es_bookmark'),
+                        bookmark: true
                     });
                 }
                 items.push({
@@ -1446,6 +1983,8 @@
                             self.openCard();
                         } else if (item.marathon && params.onMarathon) {
                             params.onMarathon(data);
+                        } else if (item.bookmark) {
+                            addCardToWatchLater(data);
                         } else if (item.toggleWatched) {
                             self.toggleWatched();
                         } else if (item.search) {
@@ -1507,15 +2046,11 @@
                 self.handleEnter();
             }).on('hover:long', function () {
                 self.openContextMenu();
+            }).on('contextmenu', function (e) {
+                if (e && e.preventDefault) e.preventDefault();
+                if (e && e.stopPropagation) e.stopPropagation();
+                self.openContextMenu();
             });
-
-            var infoBtn = this.card.find('.ft-card-info');
-            if (infoBtn && infoBtn.length) {
-                infoBtn.on('click', function (e) {
-                    if (e && e.stopPropagation) e.stopPropagation();
-                    self.openContextMenu();
-                });
-            }
 
             this.image();
         };
@@ -1612,6 +2147,20 @@
                 onMarathon: function (startCard) {
                     var idx = data.results.indexOf(startCard);
                     launchMarathon(data.results, idx >= 0 ? idx : 0);
+                },
+                getNextCard: function (curCard) {
+                    var idx = data.results.indexOf(curCard);
+                    if (idx >= 0 && idx + 1 < data.results.length) return data.results[idx + 1];
+                    return null;
+                },
+                onPlayCard: function (targetCard) {
+                    var idx = data.results.indexOf(targetCard);
+                    if (idx >= 0 && items[idx]) {
+                        last = items[idx].render()[0];
+                        active = idx;
+                        scroll.update(items[idx].render(), true);
+                        items[idx].handleEnter();
+                    }
                 }
             });
             card.create();
@@ -1938,6 +2487,19 @@
                         onMarathon: function (startCard) {
                             var idx = rawItems.indexOf(startCard);
                             launchMarathon(rawItems, idx >= 0 ? idx : 0);
+                        },
+                        getNextCard: function (curCard) {
+                            var idx = rawItems.indexOf(curCard);
+                            if (idx >= 0 && idx + 1 < rawItems.length) return rawItems[idx + 1];
+                            return null;
+                        },
+                        onPlayCard: function (targetCard) {
+                            var idx = rawItems.indexOf(targetCard);
+                            if (idx >= 0 && items[idx]) {
+                                last = items[idx].render()[0];
+                                scroll.update(items[idx].render(), true);
+                                items[idx].handleEnter();
+                            }
                         }
                     });
                     card.create();
@@ -2117,7 +2679,25 @@
         ft_set_show_anime: { ru: 'Полка аниме', uk: 'Полиця аніме', en: 'Anime shelf', be: 'Паліца анімэ', pl: 'Półka anime', de: 'Anime-Zeile', zh: '动漫栏目' },
         ft_set_show_kc: { ru: 'Полки KinoCheck', uk: 'Полиці KinoCheck', en: 'KinoCheck shelves', be: 'Паліцы KinoCheck', pl: 'Półki KinoCheck', de: 'KinoCheck-Zeilen', zh: 'KinoCheck 栏目' },
         ft_set_clear_cache: { ru: 'Очистить кэш и историю', uk: 'Очистити кеш та історію', en: 'Clear cache & history', be: 'Ачысціць кэш і гісторыю', pl: 'Wyczyść pamięć', de: 'Cache leeren', zh: '清除缓存' },
-        ft_cache_cleared: { ru: 'Кэш трейлеров очищен', uk: 'Кеш трейлерів очищено', en: 'Trailers cache cleared', be: 'Кэш ачышчаны', pl: 'Pamięć wyczyszczona', de: 'Cache geleert', zh: '缓存已清除' }
+        ft_cache_cleared: { ru: 'Кэш трейлеров очищен', uk: 'Кеш трейлерів очищено', en: 'Trailers cache cleared', be: 'Кэш ачышчаны', pl: 'Pamięć wyczyszczona', de: 'Cache geleert', zh: '缓存已清除' },
+        ft_cub_popular: { ru: 'Популярное в CUB', uk: 'Популярне в CUB', en: 'Popular on CUB', be: 'Папулярнае ў CUB', pl: 'Popularne w CUB', de: 'Beliebt auf CUB', zh: 'CUB 热门' },
+        ft_set_end_screen: { ru: 'Экран после трейлера', uk: 'Екран після трейлера', en: 'Post-trailer screen', be: 'Экран пасля трэйлера', pl: 'Ekran po zwiastunie', de: 'Nach-Trailer-Bildschirm', zh: '预告片结束界面' },
+        ft_es_auto_8: { ru: 'Автопереход (8 сек)', uk: 'Автоперехід (8 с)', en: 'Auto-next (8s)', be: 'Аўтапераход (8 с)', pl: 'Auto-następny (8s)', de: 'Auto-Weiter (8s)', zh: '自动下一个 (8秒)' },
+        ft_es_auto_5: { ru: 'Автопереход (5 сек)', uk: 'Автоперехід (5 с)', en: 'Auto-next (5s)', be: 'Аўтапераход (5 с)', pl: 'Auto-następny (5s)', de: 'Auto-Weiter (5s)', zh: '自动下一个 (5秒)' },
+        ft_es_manual: { ru: 'Показать без таймера', uk: 'Показати без таймера', en: 'Show without timer', be: 'Паказаць без таймера', pl: 'Pokaż bez licznika', de: 'Ohne Timer anzeigen', zh: '显示(无倒计时)' },
+        ft_es_off: { ru: 'Выключен', uk: 'Вимкнено', en: 'Off', be: 'Выключана', pl: 'Wyłączony', de: 'Aus', zh: '关闭' },
+        ft_set_cub_reactions: { ru: 'Реакции CUB (бесплатно)', uk: 'Реакції CUB (безкоштовно)', en: 'CUB reactions (free)', be: 'Рэакцыі CUB (бясплатна)', pl: 'Reakcje CUB (darmowe)', de: 'CUB-Reaktionen (kostenlos)', zh: 'CUB 社区评分(免费)' },
+        ft_set_show_cub: { ru: 'Полка «Популярное в CUB»', uk: 'Полиця «Популярне в CUB»', en: 'Popular on CUB shelf', be: 'Паліца «Папулярнае ў CUB»', pl: 'Półka CUB', de: 'CUB-Zeile', zh: 'CUB 热门栏目' },
+        ft_es_finished: { ru: 'ТРЕЙЛЕР ЗАВЕРШЁН', uk: 'ТРЕЙЛЕР ЗАВЕРШЕНО', en: 'TRAILER FINISHED', be: 'ТРЭЙЛЕР ЗАВЕРШАНЫ', pl: 'ZWIASTUN ZAKOŃCZONY', de: 'TRAILER BEENDET', zh: '预告片播放完毕' },
+        ft_es_open_movie: { ru: '▶ Смотреть фильм (страница)', uk: '▶ Дивитися фільм (сторінка)', en: '▶ Go to movie page', be: '▶ Глядзець фільм (старонка)', pl: '▶ Przejdź do filmu', de: '▶ Zur Filmseite', zh: '▶ 前往电影详情' },
+        ft_es_open_tv: { ru: '▶ Смотреть сериал (страница)', uk: '▶ Дивитися серіал (сторінка)', en: '▶ Go to TV show page', be: '▶ Глядзець серыял (старонка)', pl: '▶ Przejdź do serialu', de: '▶ Zur Serienseite', zh: '▶ 前往剧集详情' },
+        ft_es_next: { ru: '⏭ Следующий', uk: '⏭ Наступний', en: '⏭ Next trailer', be: '⏭ Наступны', pl: '⏭ Następny', de: '⏭ Nächster', zh: '⏭ 下一个' },
+        ft_es_replay: { ru: '🔁 Повторить', uk: '🔁 Повторити', en: '🔁 Replay', be: '🔁 Паўтарыць', pl: '🔁 Powtórz', de: '🔁 Wiederholen', zh: '🔁 重播' },
+        ft_es_more_videos: { ru: '🎞 Другие видео', uk: '🎞 Інші відео', en: '🎞 More videos', be: '🎞 Іншыя відэа', pl: '🎞 Więcej wideo', de: '🎞 Weitere Videos', zh: '🎞 更多视频' },
+        ft_es_bookmark: { ru: '🔖 В закладки (Позже)', uk: '🔖 В закладки (Пізніше)', en: '🔖 Watch later', be: '🔖 У закладкі (Пазней)', pl: '🔖 Do obejrzenia', de: '🔖 Später ansehen', zh: '🔖 稍后观看' },
+        ft_es_close: { ru: '✕ Закрыть', uk: '✕ Закрити', en: '✕ Close', be: '✕ Закрыць', pl: '✕ Zamknij', de: '✕ Schließen', zh: '✕ 关闭' },
+        ft_es_auto_next: { ru: 'Следующий трейлер через {sec} с (нажмите любую кнопку для отмены)', uk: 'Наступний трейлер через {sec} с (натисніть будь-яку кнопку для скасування)', en: 'Next trailer in {sec}s (press any key to cancel)', be: 'Наступны трэйлер праз {sec} с', pl: 'Następny zwiastun za {sec} s', de: 'Nächster Trailer in {sec} s', zh: '{sec} 秒后播放下一个' },
+        ft_bookmarked: { ru: 'Добавлено в «Позже»', uk: 'Додано в «Пізніше»', en: 'Added to Watch Later', be: 'Дададзена ў «Пазней»', pl: 'Dodano do obejrzenia', de: 'Zu Später ansehen hinzugefügt', zh: '已添加到稍后观看' }
     });
 
     function getMenuTitle() {
@@ -2279,6 +2859,34 @@
                 field: { name: Lampa.Lang.translate(toggles[i].label) }
             });
         }
+
+        Lampa.SettingsApi.addParam({
+            component: 'trailers_free',
+            param: {
+                name: 'ft_end_screen',
+                type: 'select',
+                values: {
+                    auto_8: Lampa.Lang.translate('ft_es_auto_8'),
+                    auto_5: Lampa.Lang.translate('ft_es_auto_5'),
+                    manual: Lampa.Lang.translate('ft_es_manual'),
+                    off: Lampa.Lang.translate('ft_es_off')
+                },
+                default: 'auto_8'
+            },
+            field: { name: Lampa.Lang.translate('ft_set_end_screen') }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: 'trailers_free',
+            param: { name: 'ft_cub_reactions', type: 'trigger', default: true },
+            field: { name: Lampa.Lang.translate('ft_set_cub_reactions') }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: 'trailers_free',
+            param: { name: 'ft_show_cub', type: 'trigger', default: true },
+            field: { name: Lampa.Lang.translate('ft_set_show_cub') }
+        });
 
         Lampa.SettingsApi.addParam({
             component: 'trailers_free',
@@ -2464,7 +3072,6 @@
                     '<div class="ft-badges-bottom">' +
                         '<span class="ft-badge ft-badge-lang"></span>' +
                         '<span class="ft-badge ft-badge-watched">&#10003;</span>' +
-                        '<span class="ft-card-info">&#8942;</span>' +
                     '</div>' +
                     '<div class="card__promo">' +
                         '<div class="card__promo-text">' +
@@ -2499,8 +3106,27 @@
                 '.ft-badge-lang--none{background:#3a3a3a;color:#999999;}' +
                 '.ft-badge-watched{display:none;background:#2e7d32;color:#ffffff;}' +
                 '.ft-badge-watched--on{display:inline-block;}' +
-                '.ft-card-info{display:none;background:#1a1a1a;color:#ffffff;font-size:0.9em;padding:0.15em 0.45em;border-radius:0.25em;margin-left:0.35em;cursor:pointer;}' +
-                '@media (hover:none) and (pointer:coarse){.ft-card-info{display:inline-block;}}' +
+                '.ft-endscreen{position:fixed;top:0;left:0;right:0;bottom:0;z-index:999;display:-webkit-box;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center;background:#0b0c10;padding:1.5em;overflow:hidden;}' +
+                '.ft-endscreen__bg{position:absolute;top:-5%;left:-5%;width:110%;height:110%;background-size:cover;background-position:center;opacity:0.32;-webkit-filter:blur(16px);filter:blur(16px);}' +
+                '.ft-endscreen--lite .ft-endscreen__bg{-webkit-filter:none;filter:none;opacity:0.22;}' +
+                '.ft-endscreen__shade{position:absolute;top:0;left:0;right:0;bottom:0;background:radial-gradient(circle at center,rgba(11,12,16,0.55) 0%,rgba(11,12,16,0.94) 100%);}' +
+                '.ft-endscreen__box{position:relative;z-index:2;width:100%;max-width:46em;background:rgba(20,22,29,0.88);border:1px solid rgba(255,255,255,0.12);border-radius:1em;padding:1.8em;color:#fff;}' +
+                '.ft-endscreen__head{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-align-items:flex-start;align-items:flex-start;margin-bottom:1.2em;}' +
+                '.ft-endscreen__poster{width:7.5em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:1.4em;border-radius:0.5em;overflow:hidden;background:#1a1d26;}' +
+                '.ft-endscreen__poster img{display:block;width:100%;height:auto;}' +
+                '.ft-endscreen__info{min-width:0;-webkit-box-flex:1;flex:1;}' +
+                '.ft-endscreen__eyebrow{font-size:0.78em;letter-spacing:0.12em;text-transform:uppercase;color:#e50914;font-weight:700;margin-bottom:0.35em;}' +
+                '.ft-endscreen__title{font-size:1.75em;font-weight:700;line-height:1.2;margin-bottom:0.35em;}' +
+                '.ft-endscreen__meta{font-size:0.95em;color:rgba(255,255,255,0.75);margin-bottom:0.5em;}' +
+                '.ft-endscreen__reactions{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;margin-bottom:0.55em;}' +
+                '.ft-endscreen__react{background:rgba(255,255,255,0.1);border-radius:0.4em;padding:0.2em 0.55em;font-size:0.85em;margin-right:0.45em;margin-bottom:0.3em;}' +
+                '.ft-endscreen__descr{font-size:0.92em;line-height:1.4;color:rgba(255,255,255,0.72);max-height:4.2em;overflow:hidden;}' +
+                '.ft-endscreen__countdown{font-size:0.88em;color:#f5c518;min-height:1.3em;margin-bottom:0.8em;}' +
+                '.ft-endscreen__actions{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;margin:-0.35em;}' +
+                '.ft-endscreen__btn{margin:0.35em;padding:0.75em 1.2em;border-radius:0.55em;background:rgba(255,255,255,0.12);color:#fff;font-size:0.95em;font-weight:600;cursor:pointer;border:2px solid transparent;}' +
+                '.ft-endscreen__btn--primary{background:#e50914;color:#fff;}' +
+                '.ft-endscreen__btn.focus,.ft-endscreen__btn:hover{background:#fff;color:#111;border-color:#fff;}' +
+                '@media screen and (max-width:680px){.ft-endscreen__box{padding:1.2em;}.ft-endscreen__poster{width:5em;margin-right:0.9em;}.ft-endscreen__title{font-size:1.3em;}.ft-endscreen__btn{width:100%;text-align:center;}}' +
                 '.card-more.more--free-trailers .card-more__box{padding-bottom:56%;}' +
                 '.category-full--free-trailers .card{margin-bottom:1.5em;width:33.3%;}' +
                 '@media screen and (max-width:767px){.category-full--free-trailers .card{width:50%;}}' +
@@ -2511,6 +3137,7 @@
         registerSettings();
         bindFullPageIntegration();
         bindStorageListener();
+        bindPlayerEndScreen();
 
         function add() {
             if ($('.menu .menu__item--free-trailers').length) return;
@@ -2550,7 +3177,14 @@
     }
 
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = { Api: Api, startPlugin: startPlugin };
+        module.exports = {
+            Api: Api,
+            startPlugin: startPlugin,
+            showEndScreen: showEndScreen,
+            closeEndScreen: closeEndScreen,
+            openMoviePage: openMoviePage,
+            addCardToWatchLater: addCardToWatchLater
+        };
     }
 
     if (!window.plugin_trailers_free_ready) startPlugin();
