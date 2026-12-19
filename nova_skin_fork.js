@@ -711,6 +711,19 @@
 
       function Wrapped(params) {
         var inst = new real(params);
+        if (typeof inst.clear === 'function') {
+          var origClear = inst.clear;
+          inst.clear = function () {
+            var res = origClear.apply(inst, arguments);
+            try {
+              if (ui.root && ui.root[0] && host && !$.contains(host, ui.root[0]) && scoped()) {
+                signature = '';
+                schedule();
+              }
+            } catch (e) {}
+            return res;
+          };
+        }
         scrolls.unshift(inst);
         if (scrolls.length > 24) scrolls.pop();
         return inst;
@@ -5338,7 +5351,8 @@
     groups = readGroups(filter);
     extras = readExtras();
 
-    var hasRenderedCards = !!(ui.list && ui.list.find('.nova-card').length && !ui.list.find('.nova-skeleton,.nova-loading').length);
+    var uiAttached = !!(ui.root && ui.root[0] && host && $.contains(host, ui.root[0]));
+    var hasRenderedCards = !!(uiAttached && ui.list && ui.list.find('.nova-card').length && !ui.list.find('.nova-skeleton,.nova-loading').length);
 
     var native = nativeState();
     if (native) {
@@ -5407,7 +5421,7 @@
     items = list;
     var mark = stamp();
 
-    if (signature === mark && ui.list && ui.list.children().length && !ui.list.find('.nova-skeleton,.nova-loading,.nova-note').length) return;
+    if (uiAttached && signature === mark && ui.list && ui.list.children().length && !ui.list.find('.nova-skeleton,.nova-loading,.nova-note').length) return;
 
     busy = true;
     signature = mark;
@@ -5706,8 +5720,16 @@
   }
 
   function refreshMarks() {
-    if (!inSkin()) return;
-    if (!items.length || !ui.root || !host || !$.contains(host, ui.root[0]) || !ui.list || !ui.list.find('.nova-card').length) {
+    if (!enabled()) return;
+    if (!inSkin()) {
+      var found = scope();
+      if (found) {
+        signature = '';
+        try { draw(); } catch (e) {}
+      }
+      return;
+    }
+    if (!items.length || !ui.list || !ui.list.find('.nova-card').length) {
       var recovered = collect();
       if (recovered && recovered.length) {
         signature = '';
