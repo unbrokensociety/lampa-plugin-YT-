@@ -2924,6 +2924,7 @@
       };
       pre.onerror = tryFallback;
       pre.src = art;
+      if (pre.complete && pre.naturalWidth > 0) pre.onload();
       return;
     }
 
@@ -3064,6 +3065,10 @@
       item.num = value;
       item.numbered = true;
       slot.text(episodeNumber(value));
+      try {
+        var epMeta = getCachedEpisodeMeta(item);
+        if (epMeta && item.card && item.card.length) applyEpisodeMetaToCard(item, item.card, epMeta);
+      } catch (e) {}
       return true;
     }
 
@@ -3391,6 +3396,25 @@
     }
   }
 
+  function applyEpisodeMapToItems(epMap, wantId, sNum) {
+    if (!inSkin()) return;
+    var curId = tmdbId() || (movie && movie.id) || '';
+    if (String(curId) !== String(wantId) || seasonNumber() !== sNum) return;
+    var fb = fallbackArt();
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (!it || it.folder || !it.card || !it.card.length) continue;
+      var ep = epMap && epMap[it.num];
+      if (ep) applyEpisodeMetaToCard(it, it.card, ep);
+      if (!ownArt(it) && !it._epStill && fb) {
+        var th = it.card.find('.nova-card__thumb');
+        if (th.length && !th.hasClass('nova-card__thumb--loaded')) {
+          paintThumb(th, fb, true);
+        }
+      }
+    }
+  }
+
   function enrichSeasonEpisodes() {
     if (!serial || nav || !items || !items.length || !movie) return;
     var sNum = seasonNumber();
@@ -3401,34 +3425,22 @@
       fillMissingFallbacks(wantId, sNum);
       return;
     }
-    if (readSeasonEpStore(key)) {
-      fillMissingFallbacks(wantId, sNum);
+
+    var cachedMap = readSeasonEpStore(key);
+    if (cachedMap) {
+      applyEpisodeMapToItems(cachedMap, wantId, sNum);
       return;
     }
 
+    var done = false;
     var fbTimer = setTimeout(function () {
-      fillMissingFallbacks(wantId, sNum);
+      if (!done) fillMissingFallbacks(wantId, sNum);
     }, 450);
-    registerCardWatcher(function () { clearTimeout(fbTimer); });
 
     loadSeasonEpisodes(sNum, function (epMap) {
+      done = true;
       clearTimeout(fbTimer);
-      if (!inSkin()) return;
-      var curId = tmdbId() || (movie && movie.id) || '';
-      if (curId !== wantId || seasonNumber() !== sNum) return;
-      var fb = fallbackArt();
-      for (var i = 0; i < items.length; i++) {
-        var it = items[i];
-        if (!it || it.folder || !it.card || !it.card.length) continue;
-        var ep = epMap && epMap[it.num];
-        if (ep) applyEpisodeMetaToCard(it, it.card, ep);
-        if (!ownArt(it) && !it._epStill && fb) {
-          var th = it.card.find('.nova-card__thumb');
-          if (th.length && !th.hasClass('nova-card__thumb--loaded')) {
-            paintThumb(th, fb, true);
-          }
-        }
-      }
+      applyEpisodeMapToItems(epMap, wantId, sNum);
     });
   }
 
@@ -5326,8 +5338,19 @@
     groups = readGroups(filter);
     extras = readExtras();
 
+    var hasRenderedCards = !!(ui.list && ui.list.find('.nova-card').length && !ui.list.find('.nova-skeleton,.nova-loading').length);
+
     var native = nativeState();
     if (native) {
+      if (native.kind === 'loading' && hasRenderedCards && !switch_guard_timer) {
+        // Ignore transient mid-refresh loader when real cards are already rendered (e.g. exiting player)
+        clearTimeout(transient_empty_timer);
+        transient_empty_timer = setTimeout(function () {
+          transient_empty_timer = null;
+          if (inSkin() && !busy) draw();
+        }, 260);
+        return;
+      }
       busy = true;
       knownRemember();
       root.addClass('nova-lumio-scope nova-lumio-chips');
@@ -5345,8 +5368,27 @@
       return;
     }
 
+    clearTimeout(transient_empty_timer);
+    transient_empty_timer = null;
+
     var list = collect();
     if (!list.length) {
+      if (hasRenderedCards) {
+        // Keep existing UI visible during transient DOM rebuilds (never flash blank / wipe after player exit!)
+        clearTimeout(transient_empty_timer);
+        transient_empty_timer = setTimeout(function () {
+          transient_empty_timer = null;
+          if (!inSkin() || busy) return;
+          var recheck = collect();
+          if (recheck.length) {
+            draw();
+          } else if (blank() && !nativeState()) {
+            // Host stayed genuinely empty — try restoring quietly only if still empty on next check
+            signature = '';
+          }
+        }, 220);
+        return;
+      }
       if (blank()) {
         busy = true;
         root.addClass('nova-lumio-scope nova-lumio-chips');
@@ -5516,10 +5558,13 @@
   }
 
   var rafId = 0;
+  var transient_empty_timer = null;
 
   function clearScheduled() {
     clearTimeout(timer);
     timer = null;
+    clearTimeout(transient_empty_timer);
+    transient_empty_timer = null;
     if (rafId && typeof cancelAnimationFrame === 'function') {
       try { cancelAnimationFrame(rafId); } catch (e) {}
       rafId = 0;
@@ -5528,7 +5573,12 @@
 
   function schedule() {
     if (busy) return;
-    clearScheduled();
+    clearTimeout(timer);
+    timer = null;
+    if (rafId && typeof cancelAnimationFrame === 'function') {
+      try { cancelAnimationFrame(rafId); } catch (e) {}
+      rafId = 0;
+    }
     if (!scoped()) {
       if (typeof requestAnimationFrame === 'function') {
         rafId = requestAnimationFrame(function () {
@@ -5540,12 +5590,18 @@
       }
       return;
     }
-    timer = setTimeout(draw, 16);
+    timer = setTimeout(draw, 35);
   }
 
   function scheduleNow() {
     if (busy) return;
-    clearScheduled();
+    if (scoped()) return schedule();
+    clearTimeout(timer);
+    timer = null;
+    if (rafId && typeof cancelAnimationFrame === 'function') {
+      try { cancelAnimationFrame(rafId); } catch (e) {}
+      rafId = 0;
+    }
     draw();
     if (!scoped()) schedule();
   }
@@ -5650,7 +5706,15 @@
   }
 
   function refreshMarks() {
-    if (!inSkin() || !items.length) return;
+    if (!inSkin()) return;
+    if (!items.length || !ui.root || !host || !$.contains(host, ui.root[0]) || !ui.list || !ui.list.find('.nova-card').length) {
+      var recovered = collect();
+      if (recovered && recovered.length) {
+        signature = '';
+        try { draw(); } catch (e) {}
+      }
+      return;
+    }
     var grid = !!(ui.list && ui.list.hasClass('nova__list--grid'));
 
     items.forEach(function (item) {
