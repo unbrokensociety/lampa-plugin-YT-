@@ -419,13 +419,13 @@
   var QUALITY_TTL = 604800000;
 
   function qualityBox() {
-    var all = cached('nova_lumio_source_quality', 500, {});
+    var all = cached('nova_lumio_source_quality_v2', 500, {});
     var key;
 
     for (key in all) {
       if (typeof all[key] === 'string') {
         all = {};
-        save('nova_lumio_source_quality', all);
+        save('nova_lumio_source_quality_v2', all);
         break;
       }
     }
@@ -461,7 +461,7 @@
         delete mine.list[name];
         mine.t = Date.now();
         all[id] = mine;
-        save('nova_lumio_source_quality', all);
+        save('nova_lumio_source_quality_v2', all);
       }
       return;
     }
@@ -470,7 +470,7 @@
     mine.list[name] = label;
     mine.t = Date.now();
     all[id] = mine;
-    save('nova_lumio_source_quality', all);
+    save('nova_lumio_source_quality_v2', all);
   }
 
   var PROBE_ALLY_KEYS = ['z01_probe'];
@@ -1775,10 +1775,12 @@
     chip.find('.nl-chip__dot').remove();
 
     var value = knownQuality(key);
+    var badge = chip.find('.nl-chip__badge');
     if (value) {
-      var badge = chip.find('.nl-chip__badge');
       if (badge.length) badge.text(value);
       else chip.prepend($('<span class="nl-chip__badge"></span>').text(value));
+    } else if (badge.length) {
+      badge.remove();
     }
 
     if (state === 'empty') chip.addClass('nl-chip--empty');
@@ -1799,13 +1801,6 @@
       (body.match(/"method"\s*:\s*"(play|call|link)"/g) || []).length;
 
     if (found) {
-      var best = '';
-      var marks = body.match(/(?:^|[^0-9A-Za-z])(2160|1440|1080|720|576|480|360)\s*p(?=$|[^0-9A-Za-z])/gi) || [];
-      marks.forEach(function (mark) {
-        var label = shortQuality(mark);
-        if ((QUALITY_RANK[label] || 0) > (QUALITY_RANK[best] || 0)) best = label;
-      });
-      if (best) rememberQuality(key, best);
       if (movie) probeSave(movie.id, key, 'ok', found);
       return probeMark(key, 'ok');
     }
@@ -3175,6 +3170,38 @@
         if (items[i] && items[i].card && syncCardBadges(items[i])) anyQuality = true;
       }
       if (anyQuality) {
+        try {
+          if (!nav) {
+            var curSrc = null;
+            (groups.sort || []).forEach(function (entry) {
+              if (entry.selected) curSrc = entry;
+            });
+            var srcKey = curSrc ? (curSrc.source || curSrc.title) : '';
+            if (srcKey) {
+              var bestQ = '';
+              for (var qi = 0; qi < items.length; qi++) {
+                var qIt = items[qi];
+                if (!qIt || qIt.folder || qIt.soon) continue;
+                var qLbl = shortQuality(qIt.quality);
+                if ((QUALITY_RANK[qLbl] || 0) > (QUALITY_RANK[bestQ] || 0)) bestQ = qLbl;
+              }
+              rememberQuality(srcKey, bestQ, true);
+              if (ui.rows) {
+                var srcChips = ui.rows.find('[data-nl-focus="source"]').add(findByAttr(ui.rows, 'data-nl-src', srcKey));
+                srcChips.each(function () {
+                  var c = $(this);
+                  var b = c.find('.nl-chip__badge');
+                  if (bestQ) {
+                    if (b.length) b.text(bestQ);
+                    else c.prepend($('<span class="nl-chip__badge"></span>').text(bestQ));
+                  } else if (b.length) {
+                    b.remove();
+                  }
+                });
+              }
+            }
+          }
+        } catch (e) {}
         try { buildHero(); } catch (e) {}
       }
     }
@@ -4274,7 +4301,7 @@
       box.addClass('nl-chip--busy');
       box.find('.nl-chip__label').text(parts.name || item.title || '');
       var badge = box.find('.nl-chip__badge');
-      var value = knownQuality(item.source || item.title) || parts.badge;
+      var value = knownQuality(item.source || item.title);
       if (value) {
         if (badge.length) badge.text(value);
         else box.prepend($('<span class="nl-chip__badge"></span>').text(value));
@@ -4485,7 +4512,7 @@
       var parts = splitSourceName(item.title);
       var state = probe[key] ? probe[key].s : (life ? (item.ghost ? 'empty' : 'ok') : '');
       var box = chip(focusKey(item), parts.name, {
-        badge: knownQuality(key) || parts.badge,
+        badge: knownQuality(key),
         active: !!item.selected,
         empty: probeShow() && state === 'empty',
         dot: probeShow() && state === 'ok',
@@ -4643,7 +4670,7 @@
       });
       var key = current ? (current.source || current.title) : '';
       addChip('source', text('nova_source', 'nova_lumio_source'), parts.name, {
-        badge: knownQuality(key) || parts.badge
+        badge: knownQuality(key)
       });
     }
 
@@ -5956,7 +5983,7 @@
     save(LOGO_TONE_KEY, {});
     save(LOGO_CACHE_KEY, {});
     save(KNOWN_KEY, []);
-    save('nova_lumio_source_quality', {});
+    save('nova_lumio_source_quality_v2', {});
     save('nova_lumio_probe_cache', {});
     save('nova_lumio_season_cache', {});
     season_ep_cache = {};
