@@ -2934,11 +2934,21 @@
 
     img.onload = function () {
       if (img._novaSeq !== seq) return;
-      if (typeof img.decode === 'function') {
+      if (!liteMode() && typeof img.decode === 'function') {
+        var settled = false;
+        var finish = function () {
+          if (settled) return;
+          settled = true;
+          clearTimeout(decTimer);
+          reveal();
+        };
+        var decTimer = setTimeout(finish, 220);
         try {
-          img.decode().then(reveal, reveal);
+          img.decode().then(finish, finish);
           return;
-        } catch (e) {}
+        } catch (e) {
+          clearTimeout(decTimer);
+        }
       }
       reveal();
     };
@@ -3018,8 +3028,8 @@
       observer = null;
     }
 
-    var stepMs = observer ? 250 : (liteMode() ? 200 : 80);
-    var maxTries = observer ? 24 : (liteMode() ? 30 : 75);
+    var stepMs = observer ? 150 : (liteMode() ? 160 : 60);
+    var maxTries = observer ? 28 : (liteMode() ? 35 : 85);
     timer = setInterval(function () {
       tries++;
       if (take()) return;
@@ -3182,6 +3192,8 @@
     return out;
   }
 
+  var SEASON_EP_STORE_KEY = 'nova_lumio_ep_meta_v1';
+  var SEASON_EP_TTL = 7 * 24 * 60 * 60 * 1000;
   var season_ep_cache = {};
   var season_ep_pending = {};
 
@@ -3189,6 +3201,37 @@
     var id = tmdbId() || (movie && (movie.id || movie.original_name || movie.name)) || '';
     if (!id || !seasonNum) return '';
     return String(id) + ':' + String(seasonNum);
+  }
+
+  function readSeasonEpStore(key) {
+    if (!key) return null;
+    if (season_ep_cache[key]) return season_ep_cache[key];
+    try {
+      var box = cached(SEASON_EP_STORE_KEY, 120, {});
+      var rec = box[key];
+      if (rec && rec.m && (Date.now() - (rec.t || 0) < SEASON_EP_TTL)) {
+        season_ep_cache[key] = rec.m;
+        return rec.m;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function writeSeasonEpStore(key, map) {
+    if (!key || !map) return;
+    season_ep_cache[key] = map;
+    try {
+      var box = cached(SEASON_EP_STORE_KEY, 120, {});
+      box[key] = { t: Date.now(), m: map };
+      var keys = Object.keys(box);
+      if (keys.length > 60) {
+        keys.sort(function (a, b) { return ((box[b] && box[b].t) || 0) - ((box[a] && box[a].t) || 0); });
+        var trimmed = {};
+        for (var i = 0; i < 60; i++) trimmed[keys[i]] = box[keys[i]];
+        box = trimmed;
+      }
+      save(SEASON_EP_STORE_KEY, box);
+    } catch (e) {}
   }
 
   function isGenericEpisodeTitle(title) {
@@ -3227,7 +3270,7 @@
     var eNum = item.num || 0;
     if (!sNum || !eNum) return null;
     var key = seasonEpCacheKey(sNum);
-    var map = key ? season_ep_cache[key] : null;
+    var map = key ? readSeasonEpStore(key) : null;
     return (map && map[eNum]) ? map[eNum] : null;
   }
 
@@ -3235,7 +3278,11 @@
     if (!item || !card || !card.length || !ep) return;
     if (ep.still && !ownArt(item)) {
       item._epStill = ep.still;
-      paintThumb(card.find('.nova-card__thumb'), ep.still, false);
+      var epThumb = card.find('.nova-card__thumb');
+      var epImg = epThumb.find('img')[0];
+      if (!epImg || epImg.getAttribute('src') !== ep.still || !epThumb.hasClass('nova-card__thumb--loaded')) {
+        paintThumb(epThumb, ep.still, false);
+      }
     }
     if (ep.name && isGenericEpisodeTitle(item.title) && ep.name !== item.title) {
       item._epName = ep.name;
@@ -3266,8 +3313,9 @@
     if (!seasonNum || !movie) return;
     var key = seasonEpCacheKey(seasonNum);
     if (!key) return;
-    if (season_ep_cache[key]) {
-      if (done) done(season_ep_cache[key]);
+    var cachedMap = readSeasonEpStore(key);
+    if (cachedMap) {
+      if (done) done(cachedMap);
       return;
     }
     if (season_ep_pending[key]) {
@@ -3277,13 +3325,16 @@
     season_ep_pending[key] = done ? [done] : [];
 
     var finished = false;
+    var directStarted = false;
+    var raceTimer = null;
     function finish(map) {
       if (finished) return;
       finished = true;
+      if (raceTimer) { clearTimeout(raceTimer); raceTimer = null; }
       var cbs = season_ep_pending[key] || [];
       delete season_ep_pending[key];
       if (map && Object.keys(map).length) {
-        season_ep_cache[key] = map;
+        writeSeasonEpStore(key, map);
         for (var i = 0; i < cbs.length; i++) {
           try { cbs[i](map); } catch (e) {}
         }
@@ -3291,6 +3342,8 @@
     }
 
     function tryTmdbDirect() {
+      if (directStarted || finished) return;
+      directStarted = true;
       var id = tmdbId();
       var api = null;
       try { api = Lampa.Api && Lampa.Api.sources && Lampa.Api.sources.tmdb; } catch (e) { api = null; }
@@ -3308,6 +3361,7 @@
 
     try {
       if (Lampa.Api && typeof Lampa.Api.seasons === 'function' && movie.id) {
+        raceTimer = setTimeout(tryTmdbDirect, 1200);
         Lampa.Api.seasons(movie, [seasonNum], function (result) {
           var seasonObj = result && result[String(seasonNum)];
           var map = parseSeasonEpisodesPayload(seasonObj);
@@ -3347,14 +3401,14 @@
       fillMissingFallbacks(wantId, sNum);
       return;
     }
-    if (season_ep_cache[key]) {
+    if (readSeasonEpStore(key)) {
       fillMissingFallbacks(wantId, sNum);
       return;
     }
 
     var fbTimer = setTimeout(function () {
       fillMissingFallbacks(wantId, sNum);
-    }, 850);
+    }, 450);
     registerCardWatcher(function () { clearTimeout(fbTimer); });
 
     loadSeasonEpisodes(sNum, function (epMap) {
@@ -3379,8 +3433,12 @@
   }
 
   function buildCard(item, compact, grid) {
+    var eager = (item && item.index < 12);
+    var imgAttrs = eager
+      ? ('decoding="async" loading="eager"' + (item.index < 4 ? ' fetchpriority="high"' : ''))
+      : 'decoding="async" loading="lazy"';
     var card = $('<div class="nova-card selector">' +
-      '<div class="nova-card__thumb"><img alt="" decoding="async" loading="lazy"><div class="nova-card__num"><span></span></div><div class="nova-card__line"></div></div>' +
+      '<div class="nova-card__thumb"><img alt="" ' + imgAttrs + '><div class="nova-card__num"><span></span></div><div class="nova-card__line"></div></div>' +
       '<div class="nova-card__body"><div class="nova-card__title"></div><div class="nova-card__meta"></div></div>' +
       '<div class="nova-card__side"><div class="nova-card__quality"></div><div class="nova-card__time"></div></div>' +
       '</div>');
@@ -3439,7 +3497,7 @@
       var cachedEp = getCachedEpisodeMeta(item);
       var art = ownArt(item) || (cachedEp && cachedEp.still) || item._epStill || '';
       var isFallback = false;
-      var waitingStills = !art && serial && !item.folder && !!seasonEpCacheKey(itemSeasonNumber(item)) && !season_ep_cache[seasonEpCacheKey(itemSeasonNumber(item))];
+      var waitingStills = !art && serial && !item.folder && !!seasonEpCacheKey(itemSeasonNumber(item)) && !readSeasonEpStore(seasonEpCacheKey(itemSeasonNumber(item)));
       if (!art && !waitingStills) {
         art = fallbackArt();
         isFallback = !!art;
@@ -5457,16 +5515,37 @@
     return !!(root && root.hasClass('nova-lumio-scope'));
   }
 
+  var rafId = 0;
+
+  function clearScheduled() {
+    clearTimeout(timer);
+    timer = null;
+    if (rafId && typeof cancelAnimationFrame === 'function') {
+      try { cancelAnimationFrame(rafId); } catch (e) {}
+      rafId = 0;
+    }
+  }
+
   function schedule() {
     if (busy) return;
-    clearTimeout(timer);
-    timer = setTimeout(draw, scoped() ? 110 : 75);
+    clearScheduled();
+    if (!scoped()) {
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(function () {
+          rafId = 0;
+          draw();
+        });
+      } else {
+        timer = setTimeout(draw, 0);
+      }
+      return;
+    }
+    timer = setTimeout(draw, 16);
   }
 
   function scheduleNow() {
     if (busy) return;
-    if (scoped()) return schedule();
-    clearTimeout(timer);
+    clearScheduled();
     draw();
     if (!scoped()) schedule();
   }
@@ -5504,7 +5583,7 @@
     afterPlayerStop();
     hopStop();
     probeStop();
-    clearTimeout(timer);
+    clearScheduled();
     clearTimeout(switch_guard_timer);
     lockStopWatch();
     ui_unwatched_only = false;
