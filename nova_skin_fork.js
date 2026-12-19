@@ -58,7 +58,7 @@
       if (ui.root) ui.root.remove();
       if (root) {
         root.removeClass('nova-lumio-scope nova-lumio-chips');
-        root.find('.nova-hidden').removeClass('nova-hidden');
+        root.find('.nova-lumio-hidden').removeClass('nova-lumio-hidden');
       }
     } catch (e) {}
     switchDone();
@@ -398,7 +398,7 @@
   function shortQuality(value) {
     if (!value) return '';
     value = String(value);
-    var match = value.match(/(2160|1440|1080|720|576|480|360)\s*p?/i);
+    var match = value.match(/(?:^|[^0-9A-Za-z\u0400-\u04FF])(2160|1440|1080|720|576|480|360)\s*p?(?=$|[^0-9A-Za-z\u0400-\u04FF])/i);
     if (match) {
       var num = parseInt(match[1], 10);
       if (num >= 2160) return '4K';
@@ -406,9 +406,9 @@
       if (num >= 720) return 'HD';
       return 'SD';
     }
-    if (/4k|uhd/i.test(value)) return '4K';
-    if (/fhd/i.test(value)) return 'FHD';
-    if (/\bhd\b/i.test(value)) return 'HD';
+    if (/(?:^|[^0-9A-Za-z\u0400-\u04FF])(?:4k|uhd)(?=$|[^0-9A-Za-z\u0400-\u04FF])/i.test(value)) return '4K';
+    if (/(?:^|[^0-9A-Za-z\u0400-\u04FF])fhd(?=$|[^0-9A-Za-z\u0400-\u04FF])/i.test(value)) return 'FHD';
+    if (/(?:^|[^0-9A-Za-z\u0400-\u04FF])hd(?=$|[^0-9A-Za-z\u0400-\u04FF])/i.test(value)) return 'HD';
     return '';
   }
 
@@ -450,13 +450,23 @@
     return (mine && mine.list && mine.list[name]) || '';
   }
 
-  function rememberQuality(name, label) {
+  function rememberQuality(name, label, exact) {
     var id = qualityScope();
-    if (!id || !name || !label) return;
+    if (!id || !name) return;
     var all = qualityBox();
     var mine = all[id];
     if (!mine || typeof mine !== 'object' || !mine.list) mine = { t: 0, list: {} };
-    if ((QUALITY_RANK[label] || 0) <= (QUALITY_RANK[mine.list[name]] || 0)) return;
+    if (!label) {
+      if (exact && mine.list[name]) {
+        delete mine.list[name];
+        mine.t = Date.now();
+        all[id] = mine;
+        save('nova_lumio_source_quality', all);
+      }
+      return;
+    }
+    if (!exact && (QUALITY_RANK[label] || 0) <= (QUALITY_RANK[mine.list[name]] || 0)) return;
+    if (mine.list[name] === label) return;
     mine.list[name] = label;
     mine.t = Date.now();
     all[id] = mine;
@@ -483,7 +493,7 @@
   }
 
   function probeCache(id) {
-    var all = cached('nova_lumio_probe', 2000, {});
+    var all = cached('nova_lumio_probe_cache', 2000, {});
     var mine = all[id];
     if (!mine || typeof mine !== 'object' || !mine.list) {
       mine = { time: Date.now(), list: {} };
@@ -510,11 +520,11 @@
   function probeSave(id, name, state, count) {
     if (!id || !name) return;
     probe_saves++;
-    var all = cached('nova_lumio_probe', 2000, {});
+    var all = cached('nova_lumio_probe_cache', 2000, {});
     var mine = probeCache(id);
     mine.list[name] = { s: state, c: count || 0, t: Date.now() };
     all[id] = mine;
-    save('nova_lumio_probe', all);
+    save('nova_lumio_probe_cache', all);
   }
 
   function splitSourceName(name) {
@@ -638,6 +648,7 @@
           captured = params;
           return;
         }
+        select_opened = true;
         return show.apply(Lampa.Select, arguments);
       };
 
@@ -656,7 +667,7 @@
 
   function learnUrl(url) {
     var value = String(url == null ? '' : url);
-    if (!/(?:\/api)?\/lite\/[^\/?&]+|(?:lumio\.[a-z0-9-]+|mitsu\.tv|bwa\.ad)\//i.test(value)) return;
+    if (!/(?:\/api)?\/lite\/[^\/?&]+/i.test(value)) return;
     if (value.indexOf('lite/events') !== -1) return;
     probe_url = value;
   }
@@ -1000,6 +1011,7 @@
   var extra_menu = null;
   var capturing = false;
   var captured = null;
+  var select_opened = false;
   var chip_actions = {};
   var filter = null;
   var movie = null;
@@ -1024,6 +1036,7 @@
 
   var pending = null;
   var switch_observer = null;
+  var switch_obs_timer = null;
   var leave_guard = null;
 
   function forget() {
@@ -1055,6 +1068,8 @@
     capturing = false;
     filter = null;
     movie = null;
+    serial = false;
+    nav = false;
     last = null;
     ui_open = '';
     ui_focus = '';
@@ -1472,20 +1487,20 @@
     var play = ui.root.find('[data-nova-focus="hero"]').first();
     if (play.length) {
       ui.play = play;
-      bindPlay(play.off('hover:enter hover:focus hover:long'));
+      bindPlay(play.off('hover:enter hover:focus hover:hover hover:long'));
     }
 
     var next = ui.root.find('[data-nova-focus="hero-next"]').first();
     if (next.length) {
       ui.next = next;
-      bindNext(next.off('hover:enter hover:focus hover:long'));
+      bindNext(next.off('hover:enter hover:focus hover:hover hover:long'));
     }
 
     ui.rows.find('.nova-toolbar [data-nova-focus]').each(function () {
       var box = $(this);
       var key = box.attr('data-nova-focus');
       var action = chip_actions[key];
-      box.off('hover:enter hover:focus hover:long');
+      box.off('hover:enter hover:focus hover:hover hover:long');
       bind(box, action ? action.enter : function () { uiToggle(key); },
         action ? action.long : null);
     });
@@ -1510,13 +1525,20 @@
     try {
       switch_observer = new MutationObserver(function () {
         if (!pendingLive()) return switchUnwatch();
-        reattach();
+        if (switch_obs_timer) return;
+        switch_obs_timer = setTimeout(function () {
+          switch_obs_timer = null;
+          if (!pendingLive()) return switchUnwatch();
+          if (reattach()) switchUnwatch();
+        }, 30);
       });
       switch_observer.observe(target, { childList: true, subtree: true });
     } catch (e) { switch_observer = null; }
   }
 
   function switchUnwatch() {
+    clearTimeout(switch_obs_timer);
+    switch_obs_timer = null;
     if (switch_observer) {
       try { switch_observer.disconnect(); } catch (e) {}
     }
@@ -1778,12 +1800,11 @@
 
     if (found) {
       var best = '';
-      var marks = body.match(/(2160|1440|1080|720|576|480|360)\s*p/gi) || [];
+      var marks = body.match(/(?:^|[^0-9A-Za-z])(2160|1440|1080|720|576|480|360)\s*p(?=$|[^0-9A-Za-z])/gi) || [];
       marks.forEach(function (mark) {
         var label = shortQuality(mark);
         if ((QUALITY_RANK[label] || 0) > (QUALITY_RANK[best] || 0)) best = label;
       });
-      if (/4k|uhd/i.test(body)) best = '4K';
       if (best) rememberQuality(key, best);
       if (movie) probeSave(movie.id, key, 'ok', found);
       return probeMark(key, 'ok');
@@ -1926,7 +1947,7 @@
     if (!host || !ui.root) return;
     $(host).children().each(function () {
       if (this === ui.root[0]) return;
-      $(this).addClass('nova-hidden');
+      $(this).addClass('nova-lumio-hidden');
     });
   }
 
@@ -2032,14 +2053,12 @@
     var found = '';
     try {
       found = shortQuality(
-        origin.find('.online-prestige__info,.lumio-prestige__badge,.lumio-prestige__info,.online__quality,.online__info').text() + ' ' +
-        origin.find('.online-prestige__title,.lumio-prestige__title,.online__title').text()
+        origin.find('.online-prestige__info,.lumio-prestige__badge,.lumio-prestige__info,.online__quality,.online__info').text()
       );
     } catch (e) {
       found = '';
     }
-    if (found) return found;
-    return knownQuality(currentSourceKey()) || splitSourceName(sourceTitle()).badge || '';
+    return found || '';
   }
 
   function soonCard(origin) {
@@ -2139,7 +2158,7 @@
       _audioMeta: audioTxt,
       _infoMeta: infoTxt,
       time: soon ? rawBadge : (rawTime || (isFolder ? '' : fallbackTime())),
-      quality: soon ? '' : (isFolder ? '' : (shortQuality(rawBadge) || rawBadge || fallbackQuality(origin))),
+      quality: soon ? '' : (isFolder ? '' : (shortQuality(rawBadge) || shortQuality(infoTxt) || '')),
       picture: picImg,
       pictureUrl: bgUrl
     };
@@ -2363,7 +2382,7 @@
     if (item.hash) return item.hash;
     try {
       if (!Lampa.Utils || typeof Lampa.Utils.hash !== 'function' || !movie) return '';
-      var isTv = serial || !!(movie.name || movie.number_of_seasons);
+      var isTv = !!(movie.name || movie.number_of_seasons);
       if (isTv) {
         var serialName = movie.original_name || movie.original_title || movie.name || movie.title || movie.id || '';
         var seasonNum = itemSeasonNumber(item);
@@ -2384,7 +2403,7 @@
     try {
       var meta = null;
       if (typeof Lampa.Timeline.link === 'function' && movie) {
-        var isTv = serial || !!(movie.name || movie.number_of_seasons);
+        var isTv = !!(movie.name || movie.number_of_seasons);
         var sNum = isTv ? itemSeasonNumber(item) : 0;
         var eNum = isTv && item ? (item.num || 0) : 0;
         if (!isTv || (sNum > 0 && eNum > 0)) {
@@ -2402,7 +2421,7 @@
     if (item.beholdHash) return item.beholdHash;
     try {
       if (!Lampa.Utils || typeof Lampa.Utils.hash !== 'function' || !movie) return item.hash || '';
-      var isTv = serial || !!(movie.name || movie.number_of_seasons);
+      var isTv = !!(movie.name || movie.number_of_seasons);
       var baseName = isTv
         ? (movie.original_name || movie.original_title || movie.name || movie.title || movie.id || '')
         : (movie.original_title || movie.original_name || movie.title || movie.name || movie.id || '');
@@ -2571,7 +2590,10 @@
     function interceptPlaylist() { return; }
 
     function interceptPlay(playData) {
-      restorePlayer();
+      if (done) return;
+      clearTimeout(timerId);
+      try { if (Lampa.Player.play === interceptPlay) Lampa.Player.play = origPlay; } catch (e) {}
+      setTimeout(restorePlayer, 0);
       try {
         if (Lampa.Loading && typeof Lampa.Loading.stop === 'function') Lampa.Loading.stop();
       } catch (e) {}
@@ -3059,25 +3081,28 @@
   }
 
   function syncCardBadges(item) {
-    if (!item || item.folder || !item.origin || !item.origin.length || !item.card || !item.card.length) return;
-    if (!item.origin.hasClass('lumio-prestige')) return;
+    if (!item || item.folder || item.soon || !item.origin || !item.origin.length || !item.card || !item.card.length) return false;
+    if (!item.origin.hasClass('lumio-prestige')) return false;
+    var qualityChanged = false;
     try {
       var rawBadge = item.origin.find('.lumio-prestige__badge').text().trim();
       var infoTxt = item.origin.find('.lumio-prestige__info').text().trim();
       var audioTxt = item.origin.find('.lumio-prestige__audio').text().trim();
 
-      var nextQ = shortQuality(rawBadge) || shortQuality(infoTxt) || rawBadge || fallbackQuality(item.origin);
-      if (nextQ && nextQ !== item.quality) {
+      var nextQ = shortQuality(rawBadge) || shortQuality(infoTxt) || '';
+      if (nextQ !== item.quality) {
         item.quality = nextQ;
-        var badgeText = shortQuality(nextQ);
-        if (badgeText) {
-          var side = item.card.find('.nova-card__side');
-          var qEl = side.find('.nova-card__quality');
+        qualityChanged = true;
+        var side = item.card.find('.nova-card__side');
+        var qEl = side.find('.nova-card__quality');
+        if (nextQ) {
           if (!qEl.length && side.length) {
             qEl = $('<div class="nova-card__quality nova-badge"></div>');
             side.prepend(qEl);
           }
-          if (qEl.length) qEl.addClass('nova-badge').text(badgeText);
+          if (qEl.length) qEl.addClass('nova-badge').text(nextQ);
+        } else if (qEl.length) {
+          qEl.remove();
         }
       }
 
@@ -3101,6 +3126,7 @@
         renderCardMeta(item, item.card);
       }
     } catch (e) {}
+    return qualityChanged;
   }
 
   function watchHostBadges() {
@@ -3108,21 +3134,23 @@
     var done = false;
     var obs = null;
     var flushTimer = null;
-    var stopTimer = null;
 
     function stop() {
       if (done) return;
       done = true;
       if (obs) { try { obs.disconnect(); } catch (e) {} obs = null; }
       if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
-      if (stopTimer) { clearTimeout(stopTimer); stopTimer = null; }
     }
 
     function flush() {
       flushTimer = null;
       if (done || !inSkin()) return;
+      var anyQuality = false;
       for (var i = 0; i < items.length; i++) {
-        if (items[i] && items[i].card) syncCardBadges(items[i]);
+        if (items[i] && items[i].card && syncCardBadges(items[i])) anyQuality = true;
+      }
+      if (anyQuality) {
+        try { buildHero(); } catch (e) {}
       }
     }
 
@@ -3139,7 +3167,6 @@
         }
       });
       obs.observe(host, { childList: true, subtree: true, characterData: true });
-      stopTimer = setTimeout(stop, 12000);
       registerCardWatcher(stop);
     } catch (e) {}
   }
@@ -3420,7 +3447,7 @@
     });
   }
 
-  function buildCard(item, grid) {
+  function buildCard(item, grid, seasonEpMap, seasonHasKey) {
     var eager = (item && item.index < 12);
     var imgAttrs = eager
       ? ('decoding="async" loading="eager"' + (item.index < 4 ? ' fetchpriority="high"' : ''))
@@ -3473,10 +3500,16 @@
       card.find('.nova-card__line').remove();
       card.append('<div class="nova-card__go">' + ICON.chevron + '</div>');
     } else {
-      var cachedEp = getCachedEpisodeMeta(item);
+      var cachedEp = (seasonEpMap !== undefined)
+        ? (seasonEpMap && item.num ? seasonEpMap[item.num] || null : null)
+        : getCachedEpisodeMeta(item);
       var art = ownArt(item) || (cachedEp && cachedEp.still) || item._epStill || '';
       var isFallback = false;
-      var waitingStills = !art && serial && !item.folder && !!seasonEpCacheKey(itemSeasonNumber(item)) && !readSeasonEpStore(seasonEpCacheKey(itemSeasonNumber(item)));
+      var waitingStills = !art && serial && !item.folder && (
+        seasonHasKey !== undefined
+          ? (seasonHasKey && !seasonEpMap)
+          : (!!seasonEpCacheKey(itemSeasonNumber(item)) && !readSeasonEpStore(seasonEpCacheKey(itemSeasonNumber(item))))
+      );
       if (!art && !waitingStills) {
         art = fallbackArt();
         isFallback = !!art;
@@ -3725,7 +3758,7 @@
   }
 
   function logoTone(src, path, done) {
-    if (!src || liteMode()) return done('ok');
+    if (!src) return done('ok');
     var box = cached(LOGO_TONE_KEY, 500, {});
     if (box && typeof box[src] === 'string') return done(box[src]);
     if (LOGO_BLIND[src]) return done('blind');
@@ -4003,8 +4036,6 @@
 
     if (withArt) {
       var meta = ui.hero.find('.nova-hero__meta').empty();
-      var badge = knownQuality(currentSourceKey()) || splitSourceName(sourceTitle()).badge;
-      if (badge) meta.append('<div class="nova-badge">' + esc(badge) + '</div>');
       if (movie.vote_average) {
         meta.append('<div>\u2605 ' + parseFloat(movie.vote_average + '').toFixed(1) + '</div>');
       }
@@ -4093,7 +4124,7 @@
 
     if (withArt) {
       var meta = ui.hero.find('.nova-hero__meta').empty();
-      var badge = shortQuality(target.quality) || splitSourceName(sourceTitle()).badge;
+      var badge = shortQuality(target.quality);
       if (badge) meta.append('<div class="nova-badge">' + esc(badge) + '</div>');
       if (movie.vote_average) {
         meta.append('<div>\u2605 ' + parseFloat(movie.vote_average + '').toFixed(1) + '</div>');
@@ -4306,6 +4337,17 @@
     keepAlive(function () {
       host_filter.onSelect('filter', { stype: group.stype }, { index: index });
     });
+    clearSwitchGuard();
+    switch_guard_timer = setTimeout(function () {
+      switch_guard_timer = null;
+      if (!inSkin() || !ui.list || !ui.list.find('.nova-skeleton').length) return;
+      if (nativeState()) return;
+      if (collect().length) {
+        switchDone();
+        signature = '';
+        draw();
+      }
+    }, 1800);
   }
 
   function openExtra(index) {
@@ -4356,6 +4398,7 @@
     var row = $('<div class="nova-drop"></div>');
 
     (params.items || []).forEach(function (item, index) {
+      if (!item || item.separator || item.ghost || item.noenter) return;
       var box = chip(key + ':' + index, item.title || item.name || '', {
         active: !!item.selected,
         plain: true
@@ -4364,13 +4407,29 @@
         if (item.selected) return uiToggle(key);
         ui_open = '';
         buildRows();
+        select_opened = false;
+        keepAlive(function () {
+          if (typeof params.onSelect === 'function') params.onSelect(item);
+        });
+        if (select_opened) {
+          refreshCollection();
+          return;
+        }
         if (ui.list) listHold().empty().append(skeleton(4));
         refreshCollection();
         focusChip(key);
         switchStart(key);
-        keepAlive(function () {
-          if (typeof params.onSelect === 'function') params.onSelect(item);
-        });
+        clearSwitchGuard();
+        switch_guard_timer = setTimeout(function () {
+          switch_guard_timer = null;
+          if (!inSkin() || !ui.list || !ui.list.find('.nova-skeleton').length) return;
+          if (nativeState()) return;
+          if (collect().length) {
+            switchDone();
+            signature = '';
+            draw();
+          }
+        }, 1800);
       });
       row.append(box);
     });
@@ -4966,7 +5025,7 @@
       if (ahead) return focusNode(ahead);
       return true;
     }
-    return toolbarFocus();
+    return false;
   }
 
   function novaLeft() {
@@ -4994,7 +5053,7 @@
     var empty = $(host).find('.lumio-empty,.nexus-loader').not('.nova-lumio-root .lumio-empty,.nova-lumio-root .nexus-loader').first();
     if (!empty.length) return null;
     if (hasCards) {
-      empty.addClass('nova-hidden');
+      empty.addClass('nova-lumio-hidden');
       return null;
     }
     if (empty.hasClass('nexus-loader') || empty.find('.nexus-loader__status').length) {
@@ -5044,7 +5103,7 @@
   function blank() {
     if (!root || !host) return false;
     if (!knownNow()) return false;
-    var body = $(host).children().not('.nova-lumio-root').not('.nova-hidden');
+    var body = $(host).children().not('.nova-lumio-root').not('.nova-lumio-hidden');
     return body.length === 0;
   }
 
@@ -5314,7 +5373,7 @@
       busy = true;
       knownRemember();
       root.addClass('nova-lumio-scope nova-lumio-chips');
-      native.node.addClass('nova-hidden');
+      native.node.addClass('nova-lumio-hidden');
       items = [];
       signature = '';
       if (native.kind === 'loading') {
@@ -5331,6 +5390,7 @@
     clearTimeout(transient_empty_timer);
     transient_empty_timer = null;
 
+    serial = !!(movie.name || movie.number_of_seasons);
     var list = collect();
     if (!list.length) {
       if (hasRenderedCards) {
@@ -5393,7 +5453,7 @@
           var label = shortQuality(item.quality);
           if ((QUALITY_RANK[label] || 0) > (QUALITY_RANK[best] || 0)) best = label;
         });
-        rememberQuality(key, best);
+        rememberQuality(key, best, true);
       }
     }
 
@@ -5436,6 +5496,10 @@
       end = page.end;
     } else ui_page = 0;
 
+    var curSeasonKey = (serial && !nav) ? seasonEpCacheKey(seasonNumber()) : '';
+    var curSeasonMap = curSeasonKey ? readSeasonEpStore(curSeasonKey) : null;
+    var curSeasonHasKey = !!curSeasonKey;
+
     list.forEach(function (it) { it.card = null; });
     stopCardWatchers();
     ui.list.empty();
@@ -5443,7 +5507,7 @@
     for (var vi = start; vi <= end; vi++) {
       var item = visibleList[vi];
       if (!item) continue;
-      var built = buildCard(item, grid);
+      var built = buildCard(item, grid, curSeasonMap, curSeasonHasKey);
       if (frag && built && built[0]) frag.appendChild(built[0]);
       else ui.list.append(built);
     }
@@ -5457,7 +5521,7 @@
     var fallback = false;
     if (ui_page_focus >= 0) {
       var wanted = list[ui_page_focus];
-      if (wanted && wanted.card) fallback = wanted.card;
+      if (wanted && wanted.card && !wanted.soon && wanted.card.hasClass('selector')) fallback = wanted.card;
       ui_page_focus = -1;
     }
     if (!fallback && ui_open) {
@@ -5465,7 +5529,7 @@
       if (entry) fallback = $(entry);
     }
     if (!fallback && button && button.length && !locked && !ui_open) fallback = button;
-    if (!fallback) fallback = ui.list.find('.nova-card').first();
+    if (!fallback) fallback = ui.list.find('.nova-card.selector').first();
 
     restoreFocus(fallback);
     if (locked) lockRelease();
@@ -5598,6 +5662,7 @@
     afterPlayerStop();
     hopStop();
     probeStop();
+    probe_done_for = 0;
     clearScheduled();
     clearStartTimers();
     clearSwitchGuard();
@@ -5614,16 +5679,21 @@
     var line = item.origin ? item.origin.find('.time-line').first() : null;
     if (line && line.length) item.line = line;
 
+    if (!item.hash) item.hash = resolveLumioHash(item);
     var percent = 0;
     if (item.hash) {
       var tl = viewLumioTimeline(item, item.hash);
       percent = (tl && tl.percent) || 0;
     }
     if (!percent && item.origin) {
-      var progBar = item.origin.find('.lumio-prestige__progress i').first();
-      if (progBar.length) {
-        var lumioRaw = (progBar.attr('style') || '').match(/([\d.]+)%/);
-        if (lumioRaw) percent = parseFloat(lumioRaw[1]) || 0;
+      var progWrap = item.origin.find('.lumio-prestige__progress').first();
+      var progVisible = !progWrap.length || progWrap.hasClass('nexus-progress--visible') || progWrap.hasClass('nexus-progress--done');
+      if (progVisible) {
+        var progBar = progWrap.length ? progWrap.find('i').first() : item.origin.find('.lumio-prestige__progress i').first();
+        if (progBar.length) {
+          var lumioRaw = (progBar.attr('style') || '').match(/([\d.]+)%/);
+          if (lumioRaw) percent = parseFloat(lumioRaw[1]) || 0;
+        }
       }
     }
     if (!percent && item.line && item.line.length) {
@@ -5644,9 +5714,17 @@
     if (!card || !card.length) return;
 
     var box = card.find('.nova-card__line');
-    if (box.length && item.line && item.line.length) {
+    if (percent > 0 && item.line && item.line.length) {
+      if (!box.length) {
+        box = $('<div class="nova-card__line"></div>');
+        if (grid) card.find('.nova-card__thumb').append(box);
+        else box.addClass('nova-card__line--body').appendTo(card.find('.nova-card__body'));
+      }
       box.empty().append(item.line.clone());
+    } else if (box.length) {
+      box.remove();
     }
+    renderCardMeta(item, card);
 
     if (isSeen(item)) {
       if (grid) {
@@ -5825,7 +5903,7 @@
     save(LOGO_CACHE_KEY, {});
     save(KNOWN_KEY, []);
     save('nova_lumio_source_quality', {});
-    save('nova_lumio_probe', {});
+    save('nova_lumio_probe_cache', {});
     save('nova_lumio_season_cache', {});
     season_ep_cache = {};
     season_ep_pending = {};
@@ -6212,12 +6290,14 @@
             var target = activeNode();
             if (target && target !== observed) {
               aside = false;
-              forget();
-              attach();
               if (pendingLive()) {
+                forget();
+                attach();
                 if (reattach()) return schedule();
                 switchDone();
               }
+              detach();
+              attach();
               return scheduleNow();
             }
             schedule();
@@ -6252,7 +6332,7 @@
 
   var SKIN_CSS = ".nova-lumio-root{padding:0 0 3em 0}.nova-lumio-root *{-webkit-box-sizing:border-box;box-sizing:border-box}.nova-lumio-root .nova-hero{position:relative;overflow:hidden;-webkit-border-radius:1.2em;border-radius:1.2em;margin-bottom:1.7em;background:rgba(255,255,255,.06);min-height:13em}.nova-lumio-root .nova-hero--compact{min-height:0;margin-bottom:1.3em}.nova-lumio-root .nova-hero--compact .nova-hero__body{padding:1.1em 1.4em;max-width:100%;min-height:5.2em;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-orient:vertical;-webkit-box-direction:normal;-webkit-flex-direction:column;-ms-flex-direction:column;flex-direction:column;-webkit-box-pack:center;-webkit-justify-content:center;-ms-flex-pack:center;justify-content:center}.nova-lumio-root .nova-hero--compact .nova-hero__actions{margin:0}.nova-lumio-root .nova-hero--compact .nova-btn--main{margin-bottom:0}.nova-lumio-root .nova-hero--compact .nova-hero__season{margin:.6em 0 0 .2em;font-size:.95em;opacity:.55}.nova-lumio-root .nova-hero--compact .nova-hero__progress{position:absolute;left:0;right:0;bottom:0;width:auto;height:.3em;margin:0;-webkit-border-radius:0;border-radius:0}.nova-lumio-root .nova-hero--compact .nova-hero__shade{background:-webkit-linear-gradient(left,rgba(10,11,17,.88) 0%,rgba(10,11,17,.6) 45%,rgba(10,11,17,.15) 100%);background:linear-gradient(90deg,rgba(10,11,17,.88) 0%,rgba(10,11,17,.6) 45%,rgba(10,11,17,.15) 100%)}.nova-lumio-root .nova-hero__bg{position:absolute;top:0;left:0;right:0;bottom:0}.nova-lumio-root .nova-hero__bg img{display:block;width:100%;height:100%;-o-object-fit:cover;object-fit:cover;opacity:0;-webkit-transition:opacity .35s;transition:opacity .35s}.nova-lumio-root .nova-hero__bg--loaded img{opacity:1}.nova-lumio-root .nova-hero__shade{position:absolute;top:0;left:0;right:0;bottom:0;background:-webkit-linear-gradient(left,rgba(10,11,17,.9) 0%,rgba(10,11,17,.62) 32%,rgba(10,11,17,.2) 62%,rgba(10,11,17,0) 84%);background:linear-gradient(90deg,rgba(10,11,17,.9) 0%,rgba(10,11,17,.62) 32%,rgba(10,11,17,.2) 62%,rgba(10,11,17,0) 84%)}.nova-lumio-root .nova-hero__body{position:relative;padding:2.2em;max-width:72%}.nova-lumio-root .nova-hero__title{font-size:2.3em;font-weight:600;line-height:1.15;margin-bottom:.35em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.nova-lumio-root .nova-hero__meta{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;font-size:1.1em;margin-bottom:.7em}.nova-lumio-root .nova-hero__meta>*{margin:0 .7em .3em 0;opacity:.8}.nova-lumio-root .nova-hero__meta>.nova-badge{opacity:1}.nova-lumio-root .nova-hero__descr{font-size:1.05em;line-height:1.45;opacity:.65;margin-bottom:1.2em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.nova-lumio-root .nova-hero__actions{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;min-width:0}.nova-lumio-root .nova-hero__actions>.nova-btn{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;margin:0 .8em .4em 0}.nova-lumio-root .nova-hero__hint{font-size:1em;line-height:1.5;opacity:.55;margin:0;padding:.1em .15em;overflow:hidden;white-space:nowrap;-o-text-overflow:ellipsis;text-overflow:ellipsis;min-width:0;-webkit-box-flex:1;-webkit-flex:1 1 14em;-ms-flex:1 1 14em;flex:1 1 14em}.nova-lumio-root .nova-hero__progress{position:absolute;left:0;right:0;bottom:0;height:.3em;width:auto;-webkit-border-radius:0;border-radius:0;background:rgba(255,255,255,.2);margin:0;overflow:hidden}.nova-lumio-root .nova-hero__progress .time-line{display:block !important;height:100%;margin:0;background:none}.nova-lumio-root .nova-hero__progress .time-line>div{height:100%;background:#fff}.nova-lumio-root .nova-badge{display:inline-block;padding:.2em .55em;-webkit-border-radius:.35em;border-radius:.35em;background:rgba(255,255,255,.18);font-size:.78em;font-weight:600;letter-spacing:.04em;line-height:1.4}.nova-lumio-root .nova-btn{position:relative;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.7em 1.5em;-webkit-border-radius:2.4em;border-radius:2.4em;background:rgba(255,255,255,.12);font-size:1.15em;white-space:nowrap;margin:0 .8em .5em 0}.nova-lumio-root .nova-btn>svg{width:1.15em;height:1.15em;margin-right:.6em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.nova-lumio-root .nova-btn.focus{background:#fff;color:#000}.nova-lumio-root .nova-btn--main{background:rgba(255,255,255,.82);color:#000}.nova-lumio-root .nova-btn--main.focus{background:#fff;-webkit-box-shadow:0 .25em .9em rgba(0,0,0,.45);box-shadow:0 .25em .9em rgba(0,0,0,.45)}.nova-lumio-root .nova-btn--ghost{background:rgba(255,255,255,.14);font-size:1.05em}.nova-lumio-root .nova-chip{position:relative;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.55em 1.1em;-webkit-border-radius:2em;border-radius:2em;background:rgba(255,255,255,.07);margin:0 .7em .7em 0;font-size:1.05em;white-space:nowrap;max-width:24em}.nova-lumio-root .nova-chip.focus{background:#fff;color:#000}.nova-lumio-root .nova-chip--active{background:rgba(255,255,255,.16);-webkit-box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5);box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5)}.nova-lumio-root .nova-chip--active.focus{-webkit-box-shadow:0 .2em .7em rgba(0,0,0,.4);box-shadow:0 .2em .7em rgba(0,0,0,.4)}.nova-lumio-root .nova-chip__badge{font-size:.7em;font-weight:600;padding:.2em .45em;-webkit-border-radius:.35em;border-radius:.35em;background:rgba(255,255,255,.2);margin-right:.6em;line-height:1.4}.nova-lumio-root .nova-chip.focus .nova-chip__badge{background:rgba(0,0,0,.12)}.nova-lumio-root .nova-chip--more{opacity:.75}.nova-lumio-root .nova-chip__label{line-height:1.5;padding:.05em .1em;overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis;min-width:0}.nova-lumio-root .nova-chip>svg{width:1em;height:1em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.nova-lumio-root .nova-chip__label+svg{margin-left:.6em;opacity:.6}.nova-lumio-root .nova-chip>svg:first-child{margin-right:.55em;opacity:.7}.nova-lumio-root .nova-chip--busy .nova-chip__label{opacity:.5}.nova-lumio-root .nova-chip__dot{width:.5em;height:.5em;-webkit-border-radius:50%;border-radius:50%;margin-left:.6em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;background:#4ade80}.nova-lumio-root .nova-chip--checking{opacity:.55}.nova-lumio-root .nova-chip--empty{opacity:.35}.nova-lumio-root .nova-toolbar{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:nowrap;-ms-flex-wrap:nowrap;flex-wrap:nowrap;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;margin-bottom:1em;min-width:0;overflow:hidden}.nova-lumio-root .nova-toolbar>*{margin-bottom:0;vertical-align:middle}.nova-lumio-root .nova-toolbar .nova-chip{-webkit-flex-shrink:1;-ms-flex-negative:1;flex-shrink:1;min-width:4.5em;margin-bottom:0}.nova-lumio-root .nova-toolbar__label{font-size:.95em;letter-spacing:.12em;text-transform:uppercase;opacity:.45;margin:0 .9em 0 0;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.nova-lumio-root .nova-toolbar--tight{font-size:.95em}.nova-lumio-root .nova-toolbar--tight .nova-toolbar__label{display:none}.nova-lumio-root .nova-toolbar--tight .nova-chip{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;max-width:none;padding:.5em 1em;margin-right:.6em}.nova-lumio-root .nova-toolbar--tighter{font-size:.85em}.nova-lumio-root .nova-toolbar--tighter .nova-toolbar__label{display:none}.nova-lumio-root .nova-toolbar--tighter .nova-chip{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;max-width:none;padding:.45em .85em;margin-right:.5em}.nova-lumio-root .nova-toolbar--tighter .nova-chip__badge{margin-right:.4em}.nova-lumio-root .nova-toolbar .nova-btn--main{margin:0 1.4em 0 0;font-size:1.1em;padding:.55em 1.3em}.nova-lumio-root .nova-toolbar .nova-btn__label{max-width:18em;overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis;white-space:nowrap}.nova-lumio-root .nova-card{position:relative;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.7em;-webkit-border-radius:.9em;border-radius:.9em;background:rgba(255,255,255,.05);margin-bottom:.7em}.nova-lumio-root .nova-card.focus{background:#fff;color:#000}.nova-lumio-root .nova-card__thumb{position:relative;width:10.5em;height:5.9em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;-webkit-border-radius:.5em;border-radius:.5em;overflow:hidden;background:rgba(0,0,0,.35)}.nova-lumio-root .nova-card__thumb img{position:absolute;top:0;left:0;width:100%;height:100%;-o-object-fit:cover;object-fit:cover;opacity:0;-webkit-transition:opacity .3s;transition:opacity .3s}.nova-lumio-root .nova-card__thumb--loaded img{opacity:1}.nova-lumio-root .nova-card__num>span{display:inline-block;padding:.06em .38em;-webkit-border-radius:.35em;border-radius:.35em;background:rgba(10,11,17,.62);-webkit-box-shadow:0 .12em .45em rgba(0,0,0,.4);box-shadow:0 .12em .45em rgba(0,0,0,.4)}.nova-lumio-root .nova-card__thumb:not(.nova-card__thumb--loaded) .nova-card__num>span,.nova-lumio-root .nova-card__thumb--fallback .nova-card__num>span,.nova-lumio-root .nova-card__thumb--poster .nova-card__num>span{padding:0;background:none;-webkit-box-shadow:none;box-shadow:none}.nova-lumio-root .nova-card__num{position:absolute;top:0;left:0;right:0;bottom:0;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;-ms-flex-pack:center;justify-content:center;font-size:1.7em;font-weight:600;color:#fff;text-shadow:0 .05em .2em rgba(0,0,0,.7)}.nova-lumio-root .nova-card__thumb--loaded .nova-card__num{-webkit-box-pack:end;-webkit-justify-content:flex-end;-ms-flex-pack:end;justify-content:flex-end;-webkit-box-align:end;-webkit-align-items:flex-end;-ms-flex-align:end;align-items:flex-end;font-size:1.1em;padding:0 .5em .35em 0}.nova-lumio-root .nova-card__thumb--fallback.nova-card__thumb--loaded img{opacity:.4}.nova-lumio-root .nova-card__thumb--fallback.nova-card__thumb--loaded .nova-card__num{-webkit-box-pack:center;-webkit-justify-content:center;-ms-flex-pack:center;justify-content:center;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;font-size:1.7em;padding:0}.nova-lumio-root .nova-card__viewed{position:absolute;top:.5em;left:.5em;width:.5em;height:.5em;-webkit-border-radius:50%;border-radius:50%;background:#fff;opacity:.85;-webkit-box-shadow:0 0 0 .16em rgba(0,0,0,.4);box-shadow:0 0 0 .16em rgba(0,0,0,.4)}.nova-lumio-root .nova-card__line{position:absolute;left:0;right:0;bottom:0;height:.28em;background:rgba(0,0,0,.5)}.nova-lumio-root .nova-card__line .time-line{display:block !important;height:100%;margin:0;background:none}.nova-lumio-root .nova-card__line .time-line>div{height:100%;background:#fff}.nova-lumio-root .nova-card__body{-webkit-box-flex:1;-webkit-flex-grow:1;-ms-flex-positive:1;flex-grow:1;padding:0 1.2em;min-width:1em;overflow:hidden}.nova-lumio-root .nova-card__title{font-size:1.25em;line-height:1.4;margin-bottom:.3em;padding-bottom:.05em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical}.nova-lumio-root .nova-card__meta{font-size:.95em;line-height:1.45;opacity:.6;padding-bottom:.05em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical}.nova-lumio-root .nova-card__meta .nova-dot{margin:0 .5em;opacity:.6}.nova-lumio-root .nova-card__side{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;text-align:center;padding-right:.7em}.nova-lumio-root .nova-card__time{font-size:.95em;opacity:.6;margin-top:.4em}.nova-lumio-root .nova-card--nav .nova-card__body{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center}.nova-lumio-root .nova-card--nav .nova-card__body{-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap}.nova-lumio-root .nova-card--nav .nova-card__title{-webkit-box-flex:1;-webkit-flex-grow:1;-ms-flex-positive:1;flex-grow:1;margin-bottom:0}.nova-lumio-root .nova-card--nav .nova-card__meta{width:100%;margin-top:.2em;font-size:.85em}.nova-lumio-root .nova-card__go{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;opacity:.45;padding-left:1em}.nova-lumio-root .nova-card__go>svg{width:1.2em;height:1.2em;-webkit-transform:rotate(-90deg);transform:rotate(-90deg)}.nova-lumio-root .nova-card--slim{padding:.75em 1.1em}.nova-lumio-root .nova-card--slim .nova-card__thumb{display:none}.nova-lumio-root .nova-card--slim .nova-card__body{padding-left:0}.nova-lumio-root .nova-card--slim .nova-card__title{font-size:1.2em;margin-bottom:0}.nova-lumio-root .nova-card__line--body{position:static;height:.25em;margin-top:.55em;-webkit-border-radius:.2em;border-radius:.2em;background:rgba(255,255,255,.18)}.nova-lumio-root .nova-card.focus .nova-card__line--body{background:rgba(0,0,0,.16)}.nova-lumio-root .nova-card.focus .nova-card__line--body .time-line>div{background:#000}.nova-lumio-root .nova-card--slim .nova-card__line{position:static;height:.25em;margin-top:.5em;-webkit-border-radius:.2em;border-radius:.2em;background:rgba(255,255,255,.16)}.nova-lumio-root .nova-card--slim.focus .nova-card__line{background:rgba(0,0,0,.15)}.nova-lumio-root .nova-card--slim.focus .nova-card__line .time-line>div{background:#000}.nova-lumio-root .nova-card--file .nova-card__thumb{width:4.4em;height:4.4em}.nova-lumio-root .nova-skeleton__row{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.7em;-webkit-border-radius:.9em;border-radius:.9em;background:rgba(255,255,255,.04);margin-bottom:.7em;-webkit-animation:novalumiopulse 1.4s infinite;animation:novalumiopulse 1.4s infinite}.nova-lumio-root .nova-skeleton__thumb{width:10.5em;height:5.9em;-webkit-border-radius:.5em;border-radius:.5em;background:rgba(255,255,255,.08);-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.nova-lumio-root .nova-skeleton__body{-webkit-box-flex:1;-webkit-flex-grow:1;-ms-flex-positive:1;flex-grow:1;padding-left:1.2em}.nova-lumio-root .nova-skeleton__line{height:1em;-webkit-border-radius:.3em;border-radius:.3em;background:rgba(255,255,255,.08);margin-bottom:.7em}.nova-lumio-root .nova-skeleton__line--short{width:35%;margin-bottom:0}@-webkit-keyframes novalumiopulse{0%{opacity:.45}50%{opacity:1}100%{opacity:.45}}@keyframes novalumiopulse{0%{opacity:.45}50%{opacity:1}100%{opacity:.45}}.nova-lumio-root .nova-loading{padding:1.6em 1.8em;-webkit-border-radius:1em;border-radius:1em;background:rgba(255,255,255,.05);margin-bottom:1.2em}.nova-lumio-root .nova-loading__title{font-size:1.4em;margin-bottom:.35em}.nova-lumio-root .nova-loading__text{font-size:1.05em;opacity:.6;margin-bottom:1em}.nova-lumio-root .nova-loading__bar{position:relative;height:.3em;-webkit-border-radius:.3em;border-radius:.3em;background:rgba(255,255,255,.14);overflow:hidden}.nova-lumio-root .nova-loading__bar>div{height:100%;width:0;background:#fff;-webkit-transition:width .4s;transition:width .4s}.nova-lumio-root .nova-note{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:2em;-webkit-border-radius:1em;border-radius:1em;background:rgba(255,255,255,.05)}.nova-lumio-root .nova-note__main{-webkit-box-flex:1;-webkit-flex-grow:1;-ms-flex-positive:1;flex-grow:1;min-width:1em}.nova-lumio-root .nova-note__text a{color:#fff;text-decoration:underline}.nova-lumio-root .nova-note__text img{max-width:9em;height:auto;background:#fff;padding:.4em;-webkit-border-radius:.4em;border-radius:.4em;margin-top:.7em;opacity:1}.nova-lumio-root .nova-note__text ul,.nova-lumio-root .nova-note__text ol{margin:.5em 0;padding-left:1.2em}.nova-lumio-root .nova-note__title{font-size:1.6em;margin-bottom:.4em;line-height:1.25}.nova-lumio-root .nova-note__text{font-size:1.1em;color:rgba(255,255,255,.62);margin-bottom:1.3em;line-height:1.4}.nova-lumio-root .nova-note__actions{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap}.nova-lumio-root .nova-drop{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.3em 0 0 1em;margin:0 0 .7em .3em;-webkit-box-shadow:inset .16em 0 0 rgba(255,255,255,.18);box-shadow:inset .16em 0 0 rgba(255,255,255,.18)}.nova-lumio-root .nova__list--grid{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;margin:0 -.45em}.nova-lumio-root .nova__list--grid .nova-card{display:block;width:25%;margin:0 0 1em 0;padding:0 .45em;background:none}.nova-lumio-root .nova__list--grid .nova-card.focus{background:none;color:inherit}.nova-lumio-root .nova__list--grid .nova-card__thumb{width:100%;height:0;padding-top:56%}.nova-lumio-root .nova__list--grid .nova-card--file .nova-card__thumb{width:100%;height:0;padding-top:56%}.nova-lumio-root .nova__list--grid .nova-card.focus .nova-card__thumb{-webkit-box-shadow:0 0 0 .2em #fff;box-shadow:0 0 0 .2em #fff}.nova-lumio-root .nova__list--grid .nova-card__body{padding:.5em .1em 0 .1em}.nova-lumio-root .nova__list--grid .nova-card__title{font-size:.92em;line-height:1.3;margin-bottom:.15em;-webkit-line-clamp:2}.nova-lumio-root .nova__list--grid .nova-card__meta{font-size:.78em;line-height:1.35;-webkit-line-clamp:2}.nova-lumio-root .nova__list--grid .nova-card__meta .nova-dot{margin:0 .3em}.nova-lumio-root .nova__list--grid .nova-card__side{position:absolute;top:.5em;right:.9em;text-align:right}.nova-lumio-root .nova__list--grid .nova-card__time{display:none}.nova-lumio-root .nova__list--grid .nova-card__num{-webkit-box-pack:start;-webkit-justify-content:flex-start;-ms-flex-pack:start;justify-content:flex-start;-webkit-box-align:start;-webkit-align-items:flex-start;-ms-flex-align:start;align-items:flex-start;padding:.4em 0 0 .55em;font-size:1.05em}.nova-lumio-root .nova-hero__season{font-size:.95em;opacity:.55;margin-top:.8em}@media screen and (max-width:860px){.nova-lumio-root .nova__list--grid .nova-card{width:33.3333%}}@media screen and (max-width:580px){.nova-lumio-root .nova__list--grid .nova-card{width:50%}.nova-lumio-root .nova-hero__body{max-width:100%;padding:1.3em}.nova-lumio-root .nova-hero__title{font-size:1.7em}.nova-lumio-root .nova-hero__descr{display:none}.nova-lumio-root .nova-hero__shade{background:-webkit-linear-gradient(top,rgba(10,11,17,0) 0%,rgba(10,11,17,.35) 42%,rgba(10,11,17,.86) 100%);background:linear-gradient(180deg,rgba(10,11,17,0) 0%,rgba(10,11,17,.35) 42%,rgba(10,11,17,.86) 100%)}.nova-lumio-root .nova-card__thumb{width:7em;height:4.4em}.nova-lumio-root .nova-chip{max-width:16em}}";
 
-  var EXTRA_CSS = ".nova-lumio-root .nova-btn>svg{width:1.15em!important;height:1.15em!important;max-width:1.15em;max-height:1.15em;-webkit-box-flex:0;-webkit-flex:0 0 auto;-ms-flex:0 0 auto;flex:0 0 auto}.nova-lumio-root .nova-chip>svg{width:1em!important;height:1em!important;max-width:1em;max-height:1em;-webkit-box-flex:0;-webkit-flex:0 0 auto;-ms-flex:0 0 auto;flex:0 0 auto}.nova-lumio-root .nova-card__eye>svg{width:1.2em!important;height:1.2em!important}.nova-lumio-root .nova-card__viewed>svg{width:100%!important;height:100%!important}.nova-lumio-root .nova-btn__label{min-width:0;overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis}.nova-lumio-scope .nova-hidden{display:none!important}.nova-lumio-scope .nova{padding-top:0}.nova-lumio-root .nova-card__line>.time-line{display:block!important;height:100%;margin:0;background:none}.nova-lumio-root .nova-card__line>.time-line>div{height:100%;background:#fff}.nova-lumio-root .nova-card__line--body>.time-line>div{background:rgba(255,255,255,.9)}.nova-lumio-root .nova-hero__progress .time-line{display:block!important;height:100%;margin:0;background:none}.nova-lumio-root .nova-hero__progress .time-line>div{height:100%;background:#fff}.nova-lumio-scope .explorer__files-body .scroll__body>*{display:none!important}.nova-lumio-scope .explorer__files-body .scroll__body>.nova-lumio-root{display:block!important}.nova-lumio-scope .lumio-prestige,.nova-lumio-scope .lumio-empty,.nova-lumio-scope .nexus-loader{display:none!important}.nova-lumio-scope .explorer__files-body .broadcast__scan{display:none!important}.nova-lumio-scope .explorer__files-head{display:none!important}.nova-lumio-switching .activity--active{-webkit-animation:none!important;animation:none!important;-webkit-transition:none!important;transition:none!important;-webkit-transform:none!important;transform:none!important}.nova-lumio-switching .activity:not(.activity--active){opacity:0!important}.nova-lumio-switching .explorer__left,.nova-lumio-switching .explorer__files{-webkit-transition:none!important;transition:none!important;-webkit-animation:none!important;animation:none!important}.nova-lumio-root .nova-toolbar .nova-chip{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;max-width:none}.nova-lumio-root .nova-toolbar--clip .nova-chip{-webkit-flex-shrink:1;-ms-flex-negative:1;flex-shrink:1;min-width:4.5em}.nova-lumio-root .nova-toolbar--clip .nova-chip__label{overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis;min-width:0}.nova-lumio-root .nova-hero__title,.nova-lumio-root .nova-hero__meta,.nova-lumio-root .nova-hero__descr,.nova-lumio-root .nova-hero__hint,.nova-lumio-root .nova-hero__season{text-shadow:0 .06em .5em rgba(0,0,0,.8)}.nova-lumio-root .nova-hero__descr{opacity:.8}.nova-lumio-root .nova-hero__title--logo{overflow:visible;-webkit-line-clamp:none;-webkit-box-orient:horizontal;padding:.08em 0 .06em;margin-bottom:.5em;line-height:1}.nova-lumio-root .nova-hero__title--logo>img{display:block;max-height:2.1em;max-width:70%;width:auto;height:auto;-o-object-fit:contain;object-fit:contain;image-rendering:-webkit-optimize-contrast;-webkit-filter:drop-shadow(0 .04em .12em rgba(0,0,0,.55));filter:drop-shadow(0 .04em .12em rgba(0,0,0,.55))}.nova-lumio-root .nova-hero__title--logo>img.nova-logo--invert{-webkit-filter:invert(1) brightness(1.1) drop-shadow(0 .04em .12em rgba(0,0,0,.5));filter:invert(1) brightness(1.1) drop-shadow(0 .04em .12em rgba(0,0,0,.5))}.nova-lumio-root .nova-hero__title--logo>img.nova-logo--glow{-webkit-filter:drop-shadow(0 0 .03em rgba(255,255,255,.5)) drop-shadow(0 0 .07em rgba(255,255,255,.35));filter:drop-shadow(0 0 .03em rgba(255,255,255,.5)) drop-shadow(0 0 .07em rgba(255,255,255,.35))}@media screen and (max-width:580px){.nova-lumio-root .nova-hero__title--logo>img{max-height:1.9em;max-width:80%}}.nova-lumio-root .nova-chip--checking{opacity:.55}.nova-lumio-root .nova-chip--checking .nova-chip__label{opacity:.6}@media screen and (max-width:900px){.nova-lumio-root .nova-hero__hint{-webkit-flex:1 0 100%;-ms-flex:1 0 100%;flex:1 0 100%;margin:.3em 0 0 .15em;white-space:normal}}@media screen and (max-width:580px){.nova-lumio-root .nova-card__side{display:block!important;text-align:center;padding-right:.2em;max-width:6em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.nova-lumio-root .nova-card__quality{font-size:.66em;padding:.15em .4em}.nova-lumio-root .nova-card__time{font-size:.78em;margin-top:.3em;display:block}.nova-lumio-root .nova__list--grid .nova-card__side{position:absolute;top:.4em;right:.6em;max-width:none}.nova-lumio-root .nova__list--grid .nova-card__time{display:none}}" +
+  var EXTRA_CSS = ".nova-lumio-root .nova-btn>svg{width:1.15em!important;height:1.15em!important;max-width:1.15em;max-height:1.15em;-webkit-box-flex:0;-webkit-flex:0 0 auto;-ms-flex:0 0 auto;flex:0 0 auto}.nova-lumio-root .nova-chip>svg{width:1em!important;height:1em!important;max-width:1em;max-height:1em;-webkit-box-flex:0;-webkit-flex:0 0 auto;-ms-flex:0 0 auto;flex:0 0 auto}.nova-lumio-root .nova-card__eye>svg{width:1.2em!important;height:1.2em!important}.nova-lumio-root .nova-card__viewed>svg{width:100%!important;height:100%!important}.nova-lumio-root .nova-btn__label{min-width:0;overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis}.nova-lumio-scope .nova-lumio-hidden{display:none!important}.nova-lumio-scope .nova{padding-top:0}.nova-lumio-root .nova-card__line>.time-line{display:block!important;height:100%;margin:0;background:none}.nova-lumio-root .nova-card__line>.time-line>div{height:100%;background:#fff}.nova-lumio-root .nova-card__line--body>.time-line>div{background:rgba(255,255,255,.9)}.nova-lumio-root .nova-hero__progress .time-line{display:block!important;height:100%;margin:0;background:none}.nova-lumio-root .nova-hero__progress .time-line>div{height:100%;background:#fff}.nova-lumio-scope .explorer__files-body .scroll__body>*{display:none!important}.nova-lumio-scope .explorer__files-body .scroll__body>.nova-lumio-root{display:block!important}.nova-lumio-scope .lumio-prestige,.nova-lumio-scope .lumio-empty,.nova-lumio-scope .nexus-loader{display:none!important}.nova-lumio-scope .explorer__files-body .broadcast__scan{display:none!important}.nova-lumio-scope .explorer__files-head{display:none!important}.nova-lumio-switching .activity--active{-webkit-animation:none!important;animation:none!important;-webkit-transition:none!important;transition:none!important;-webkit-transform:none!important;transform:none!important}.nova-lumio-switching .activity:not(.activity--active){opacity:0!important}.nova-lumio-switching .explorer__left,.nova-lumio-switching .explorer__files{-webkit-transition:none!important;transition:none!important;-webkit-animation:none!important;animation:none!important}.nova-lumio-root .nova-toolbar .nova-chip{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;max-width:none}.nova-lumio-root .nova-toolbar--clip .nova-chip{-webkit-flex-shrink:1;-ms-flex-negative:1;flex-shrink:1;min-width:4.5em}.nova-lumio-root .nova-toolbar--clip .nova-chip__label{overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis;min-width:0}.nova-lumio-root .nova-hero__title,.nova-lumio-root .nova-hero__meta,.nova-lumio-root .nova-hero__descr,.nova-lumio-root .nova-hero__hint,.nova-lumio-root .nova-hero__season{text-shadow:0 .06em .5em rgba(0,0,0,.8)}.nova-lumio-root .nova-hero__descr{opacity:.8}.nova-lumio-root .nova-hero__title--logo{overflow:visible;-webkit-line-clamp:none;-webkit-box-orient:horizontal;padding:.08em 0 .06em;margin-bottom:.5em;line-height:1}.nova-lumio-root .nova-hero__title--logo>img{display:block;max-height:2.1em;max-width:70%;width:auto;height:auto;-o-object-fit:contain;object-fit:contain;image-rendering:-webkit-optimize-contrast;-webkit-filter:drop-shadow(0 .04em .12em rgba(0,0,0,.55));filter:drop-shadow(0 .04em .12em rgba(0,0,0,.55))}.nova-lumio-root .nova-hero__title--logo>img.nova-logo--invert{-webkit-filter:invert(1) brightness(1.1) drop-shadow(0 .04em .12em rgba(0,0,0,.5));filter:invert(1) brightness(1.1) drop-shadow(0 .04em .12em rgba(0,0,0,.5))}.nova-lumio-root .nova-hero__title--logo>img.nova-logo--glow{-webkit-filter:drop-shadow(0 0 .03em rgba(255,255,255,.5)) drop-shadow(0 0 .07em rgba(255,255,255,.35));filter:drop-shadow(0 0 .03em rgba(255,255,255,.5)) drop-shadow(0 0 .07em rgba(255,255,255,.35))}@media screen and (max-width:580px){.nova-lumio-root .nova-hero__title--logo>img{max-height:1.9em;max-width:80%}}.nova-lumio-root .nova-chip--checking{opacity:.55}.nova-lumio-root .nova-chip--checking .nova-chip__label{opacity:.6}@media screen and (max-width:900px){.nova-lumio-root .nova-hero__hint{-webkit-flex:1 0 100%;-ms-flex:1 0 100%;flex:1 0 100%;margin:.3em 0 0 .15em;white-space:normal}}@media screen and (max-width:580px){.nova-lumio-root .nova-card__side{display:block!important;text-align:center;padding-right:.2em;max-width:6em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.nova-lumio-root .nova-card__quality{font-size:.66em;padding:.15em .4em}.nova-lumio-root .nova-card__time{font-size:.78em;margin-top:.3em;display:block}.nova-lumio-root .nova__list--grid .nova-card__side{position:absolute;top:.4em;right:.6em;max-width:none}.nova-lumio-root .nova__list--grid .nova-card__time{display:none}}" +
      ".nova-lumio-root .nova-card__go{margin-left:auto;padding-right:.5em;-webkit-align-self:center;-ms-flex-item-align:center;align-self:center}" +
      ".nova-lumio-root .nova__list--grid .nova-card__go{display:none}" +
      ".nova-lumio-root .nova-card--nav .nova-card__thumb--poster{width:4.7em;height:7em;background:rgba(0,0,0,.5)}" +
@@ -6264,9 +6344,18 @@
      ".nova-lumio-root .nova-card__thumb img{-webkit-transform:translateZ(0);transform:translateZ(0);-webkit-backface-visibility:hidden;backface-visibility:hidden;-webkit-transition:opacity .22s ease-out;transition:opacity .22s ease-out}";
 
   var FOCUS_CSS = [
+    '.nova-lumio-root .nova-card.focus .nova-badge{background:rgba(0,0,0,.12);color:#000}',
+    'body:not(.nova-lumio-focus-ring) .nova-lumio-root .nova-btn.focus,body:not(.nova-lumio-focus-ring) .nova-lumio-root .nova-chip.focus,body:not(.nova-lumio-focus-ring) .nova-lumio-root .nova-card.focus{background:#fff!important;color:#000!important;-webkit-box-shadow:none!important;box-shadow:none!important}',
+    'body:not(.nova-lumio-focus-ring) .nova-lumio-root .nova-btn--main{background:rgba(255,255,255,.82)!important;color:#000!important;-webkit-box-shadow:none!important;box-shadow:none!important}',
+    'body:not(.nova-lumio-focus-ring) .nova-lumio-root .nova-btn--main.focus{background:#fff!important;color:#000!important;-webkit-box-shadow:0 .25em .9em rgba(0,0,0,.45)!important;box-shadow:0 .25em .9em rgba(0,0,0,.45)!important}',
+    'body:not(.nova-lumio-focus-ring) .nova-lumio-root .nova-chip.focus .nova-chip__badge,body:not(.nova-lumio-focus-ring) .nova-lumio-root .nova-card.focus .nova-badge{background:rgba(0,0,0,.12)!important;color:#000!important}',
+    'body:not(.nova-lumio-focus-ring) .nova-lumio-root .nova-card.focus .nova-card__line--body{background:rgba(0,0,0,.16)!important}',
+    'body:not(.nova-lumio-focus-ring) .nova-lumio-root .nova-card.focus .nova-card__line--body .time-line>div{background:#000!important}',
+    'body:not(.nova-lumio-focus-ring) .nova-lumio-root .nova__list--grid .nova-card.focus{background:none!important;color:inherit!important;-webkit-box-shadow:none!important;box-shadow:none!important}',
+    'body:not(.nova-lumio-focus-ring) .nova-lumio-root .nova__list--grid .nova-card.focus .nova-card__thumb{-webkit-box-shadow:0 0 0 .2em #fff!important;box-shadow:0 0 0 .2em #fff!important}',
     'body.nova-lumio-focus-ring .nova-lumio-root .nova-btn.focus,body.nova-lumio-focus-ring .nova-lumio-root .nova-chip.focus,body.nova-lumio-focus-ring .nova-lumio-root .nova-card.focus{background:rgba(255,255,255,.16)!important;color:#fff!important;-webkit-box-shadow:inset 0 0 0 .12em #fff!important;box-shadow:inset 0 0 0 .12em #fff!important}',
-    'body.nova-lumio-focus-ring .nova-lumio-root .nova-btn--main{background:rgba(255,255,255,.16);color:#fff;-webkit-box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5);box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5)}',
-    'body.nova-lumio-focus-ring .nova-lumio-root .nova-chip.focus .nova-chip__badge{background:rgba(255,255,255,.2)!important;color:#fff!important}',
+    'body.nova-lumio-focus-ring .nova-lumio-root .nova-btn--main{background:rgba(255,255,255,.16)!important;color:#fff!important;-webkit-box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5)!important;box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5)!important}',
+    'body.nova-lumio-focus-ring .nova-lumio-root .nova-chip.focus .nova-chip__badge,body.nova-lumio-focus-ring .nova-lumio-root .nova-card.focus .nova-badge{background:rgba(255,255,255,.2)!important;color:#fff!important}',
     'body.nova-lumio-focus-ring .nova-lumio-root .nova-card.focus .nova-card__line--body{background:rgba(255,255,255,.2)!important}',
     'body.nova-lumio-focus-ring .nova-lumio-root .nova-card.focus .nova-card__line--body .time-line>div{background:#fff!important}',
     'body.nova-lumio-focus-ring .nova-lumio-root .nova-card--slim.focus .nova-card__line{background:rgba(255,255,255,.2)!important}',
@@ -6307,7 +6396,9 @@
   var FADE_MASK = '-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 10%,#000 90%,transparent 100%),linear-gradient(180deg,transparent 0,#000 14%,#000 86%,transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 10%,#000 90%,transparent 100%),linear-gradient(180deg,transparent 0,#000 14%,#000 86%,transparent 100%);-webkit-mask-composite:source-in;mask-composite:intersect;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-size:100% 100%;mask-size:100% 100%';
 
   var FADE_CSS = [
-    'body.nova-lumio-fade .nova-lumio-root .nova-hero{background:transparent;-webkit-border-radius:0;border-radius:0}',
+    'body:not(.nova-lumio-fade) .nova-lumio-root .nova-hero{background:rgba(255,255,255,.06)!important;-webkit-border-radius:1.2em!important;border-radius:1.2em!important}',
+    'body:not(.nova-lumio-fade) .nova-lumio-root .nova-hero__bg,body:not(.nova-lumio-fade) .nova-lumio-root .nova-hero__shade{-webkit-mask-image:none!important;mask-image:none!important}',
+    'body.nova-lumio-fade .nova-lumio-root .nova-hero{background:transparent!important;-webkit-border-radius:0!important;border-radius:0!important}',
     'body.nova-lumio-fade .nova-lumio-root .nova-hero__progress{left:2.2em;right:2.2em;bottom:1.5em;width:auto;-webkit-border-radius:.3em;border-radius:.3em}',
     'body.nova-lumio-fade .nova-lumio-root .nova-hero--compact .nova-hero__progress{left:1.4em;right:1.4em;bottom:.9em}',
     '@media screen and (max-width:580px){body.nova-lumio-fade .nova-lumio-root .nova-hero__progress{left:1.3em;right:1.3em;bottom:1em}}',
@@ -6322,7 +6413,7 @@
     '.nova-lumio-root .nova-btn,.nova-lumio-root .nova-chip,.nova-lumio-root .nova-card{cursor:pointer}',
     '@media (hover:hover) and (pointer:fine){.nova-lumio-root .nova-btn:not(.focus):not(.nova-btn--main):hover,.nova-lumio-root .nova-chip:not(.focus):hover,.nova-lumio-root .nova-card:not(.focus):hover{background:rgba(255,255,255,.14)}.nova-lumio-root .nova-btn--main:not(.focus):hover{background:#fff;color:#000}body.nova-lumio-focus-ring .nova-lumio-root .nova-btn--main:not(.focus):hover{background:rgba(255,255,255,.26);color:#fff}.nova-lumio-root .nova__list--grid .nova-card:hover{background:none}.nova-lumio-root .nova__list--grid .nova-card:not(.focus):hover .nova-card__thumb{-webkit-box-shadow:inset 0 0 0 .14em rgba(255,255,255,.65);box-shadow:inset 0 0 0 .14em rgba(255,255,255,.65)}}',
     '@media (hover:none) and (pointer:coarse){body.nova-lumio-compact .nova-lumio-root .nova-btn,body.nova-lumio-compact .nova-lumio-root .nova-chip{min-height:2.75em}body.nova-lumio-compact .nova-lumio-root .nova-toolbar{overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:.25em}body.nova-lumio-compact .nova-lumio-root .nova-card{padding:.85em}}',
-    '@media screen and (max-width:680px){body.nova-lumio-compact .nova-lumio-root .nova-hero{min-height:9.5em;margin-bottom:1.1em}body.nova-lumio-compact .nova-lumio-root .nova-hero__body{padding:1.1em}body.nova-lumio-compact .nova-lumio-root .nova-toolbar{overflow-x:auto;-webkit-overflow-scrolling:touch}}'
+    '@media screen and (max-width:680px){body.nova-lumio-compact .nova-lumio-root .nova-hero{min-height:9.5em;margin-bottom:1.1em}body.nova-lumio-compact .nova-lumio-root .nova-hero__body{padding:1.1em}body.nova-lumio-compact .nova-lumio-root .nova-toolbar{overflow-x:auto;-webkit-overflow-scrolling:touch}body.nova-lumio-compact .nova-lumio-root .nova-toolbar__label{display:none}}'
   ].join('');
 
   var LITE_CSS = [
@@ -6331,9 +6422,11 @@
     'body.nova-lumio-lite .nova-lumio-root .nova-hero__title--logo>img:not(.nova-logo--invert),body.nova-lumio-lite .nova-lumio-root .nova-card__viewed>svg{-webkit-filter:none!important;filter:none!important}',
     'body.nova-lumio-lite .nova-lumio-root .nova-hero__title--logo>img.nova-logo--invert{-webkit-filter:invert(1)!important;filter:invert(1)!important}',
     'body.nova-lumio-lite .nova-lumio-root .nova-btn,body.nova-lumio-lite .nova-lumio-root .nova-chip,body.nova-lumio-lite .nova-card,body.nova-lumio-lite .nova-card__thumb{-webkit-box-shadow:none!important;box-shadow:none!important}',
-    'body.nova-lumio-lite .nova-lumio-root .nova-btn.focus,body.nova-lumio-lite .nova-lumio-root .nova-chip.focus,body.nova-lumio-lite .nova-lumio-root .nova-card.focus{outline:2px solid #fff!important;outline-offset:-2px}',
-    'body.nova-lumio-lite .nova-lumio-root .nova__list--grid .nova-card.focus{outline:none!important}',
-    'body.nova-lumio-lite .nova-lumio-root .nova__list--grid .nova-card.focus .nova-card__thumb{outline:2px solid #fff!important;outline-offset:-2px}',
+    'body.nova-lumio-lite .nova-lumio-root .nova-btn,body.nova-lumio-lite .nova-lumio-root .nova-chip,body.nova-lumio-lite .nova-lumio-root .nova-card{border:2px solid transparent}',
+    'body.nova-lumio-lite.nova-lumio-focus-ring .nova-lumio-root .nova-btn.focus,body.nova-lumio-lite.nova-lumio-focus-ring .nova-lumio-root .nova-chip.focus,body.nova-lumio-lite.nova-lumio-focus-ring .nova-lumio-root .nova-card.focus{border-color:#fff!important}',
+    'body.nova-lumio-lite .nova-lumio-root .nova__list--grid .nova-card{border:none}',
+    'body.nova-lumio-lite .nova-lumio-root .nova__list--grid .nova-card__thumb{border:2px solid transparent}',
+    'body.nova-lumio-lite .nova-lumio-root .nova__list--grid .nova-card.focus .nova-card__thumb{border-color:#fff!important}',
     'body.nova-lumio-lite .nova-lumio-root .nova-hero__bg,body.nova-lumio-lite .nova-lumio-root .nova-hero__shade{-webkit-mask-image:none!important;mask-image:none!important}'
   ].join('');
 
