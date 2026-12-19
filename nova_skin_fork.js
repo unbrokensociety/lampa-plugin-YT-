@@ -1,8 +1,28 @@
 (function () {
   'use strict';
 
-  if (window.nova_skin) return;
+  if (window.nova_skin_plus) return;
+  var orig_nova_conflict = !!window.nova_skin;
   window.nova_skin = true;
+  window.nova_skin_plus = true;
+  if (orig_nova_conflict) {
+    var warnConflict = function () {
+      try {
+        if (window.Lampa && Lampa.Noty && typeof Lampa.Noty.show === 'function') {
+          Lampa.Noty.show('Nova Skin+: отключите оригинальный nova_skin.js в Расширениях (он стоит выше и перекрывает плагин)');
+        }
+      } catch (e) {}
+    };
+    if (window.appready) setTimeout(warnConflict, 1500);
+    else {
+      try {
+        Lampa.Listener.follow('app', function (e) {
+          if (e.type === 'ready') setTimeout(warnConflict, 1500);
+        });
+      } catch (e) {}
+    }
+    return;
+  }
 
   var ENABLED_KEY = 'nova_skin_enabled';
   var JUMP_FROM = 20;
@@ -557,7 +577,7 @@
         return setter.apply(inst, arguments);
       };
       filters.unshift(inst);
-      if (filters.length > 4) filters.pop();
+      if (filters.length > 24) filters.pop();
       return inst;
     }
 
@@ -661,7 +681,7 @@
     function Wrapped(params) {
       var inst = new real(params);
       scrolls.unshift(inst);
-      if (scrolls.length > 6) scrolls.pop();
+      if (scrolls.length > 24) scrolls.pop();
       return inst;
     }
 
@@ -1047,7 +1067,7 @@
     if (!head.length) return out;
     var noNativeFilters = !groups.season && !groups.voice;
 
-    head.find('.simple-button.selector').each(function () {
+    head.find('.simple-button.selector, .filter--serial.selector').each(function () {
       var node = $(this);
       if (node.closest('.nova-skin-root').length) return;
       if (node.hasClass('hide') || node.closest('.nexus-controls-hidden').length) return;
@@ -3195,10 +3215,29 @@
     } catch (e) {}
   }
 
+  var switch_guard_timer = null;
+
   function chooseSource(item) {
-    if (!filter || typeof filter.onSelect !== 'function') return;
-    var host_filter = filter;
+    if (!item) return;
+    var host_filter = activeFilter(root) || filter;
+    if (!host_filter) {
+      try {
+        if (root) root.find('.explorer__files-head .filter--sort').first().trigger('hover:enter');
+      } catch (e) {}
+      return;
+    }
+    var hasOnSelect = typeof host_filter.onSelect === 'function';
+    var hasListener = !!(host_filter.listener && typeof host_filter.listener.send === 'function');
+    if (!hasOnSelect && !hasListener) {
+      try {
+        if (root) root.find('.explorer__files-head .filter--sort').first().trigger('hover:enter');
+      } catch (e) {}
+      return;
+    }
+
+    var prev_key = currentSourceKey();
     ui_open = '';
+    signature = '';
     note_sig = '';
     buildRows();
     markSourceBusy(item);
@@ -3210,15 +3249,30 @@
     hopReset();
     probeStop();
     hop.tried[item.source || item.title] = true;
+
     keepAlive(function () {
-      host_filter.onSelect('sort', item);
+      if (hasOnSelect) host_filter.onSelect('sort', item);
+      else if (hasListener) host_filter.listener.send('select', { type: 'sort', item: item });
     });
+
+    clearTimeout(switch_guard_timer);
+    switch_guard_timer = setTimeout(function () {
+      if (!inSkin() || !ui.list || !ui.list.find('.nova-skeleton').length) return;
+      if (nativeState()) return;
+      if (currentSourceKey() === prev_key && collect().length) {
+        switchDone();
+        inplaceStop();
+        signature = '';
+        draw();
+      }
+    }, 1500);
   }
 
   function chooseOption(group, index) {
-    if (!filter || typeof filter.onSelect !== 'function') return;
-    var host_filter = filter;
+    var host_filter = activeFilter(root) || filter;
+    if (!host_filter || typeof host_filter.onSelect !== 'function') return;
     ui_open = '';
+    signature = '';
     buildRows();
     if (ui.list) listHold().empty().append(skeleton(4));
     refreshCollection();
@@ -3330,7 +3384,10 @@
       if (sourceActive(item, key, state, graded)) visible.push(item);
       else hidden.push(item);
     });
-    if (ui_all_sources) visible = visible.concat(hidden);
+    if (ui_all_sources || (visible.length <= 1 && hidden.length)) {
+      visible = visible.concat(hidden);
+      hidden = [];
+    }
 
     var row = $('<div class="nova-drop"></div>');
 
@@ -3907,7 +3964,10 @@
   function nativeState() {
     var hasCards = $(host).find(cardSelector()).filter(function () {
       var el = $(this);
-      return !el.closest('.nova-skin-root').length && !el.hasClass('torrent-item');
+      if (el.closest('.nova-skin-root').length || el.hasClass('torrent-item')) return false;
+      var inlineDisplay = '';
+      try { inlineDisplay = this.style ? this.style.display : ''; } catch (e) {}
+      return inlineDisplay !== 'none';
     }).length > 0;
     var empty = $(host).find('.online-empty,.lumio-empty,.empty').not('.nova-skin-root .online-empty,.nova-skin-root .lumio-empty,.nova-skin-root .empty').first();
     if (!empty.length) return null;
@@ -4196,7 +4256,14 @@
     host = found.body[0];
     movie = found.movie;
     patchHost(componentNow());
-    filter = activeFilter(root) || filter;
+    var liveFilter = activeFilter(root);
+    if (liveFilter) filter = liveFilter;
+    else if (filter) {
+      try {
+        var fr = filter.render && filter.render();
+        if (!fr || !fr.length || !$.contains(root[0], fr[0])) filter = null;
+      } catch (e) { filter = null; }
+    }
     groups = readGroups(filter);
     extras = readExtras();
 
@@ -4239,7 +4306,7 @@
     items = list;
     var mark = stamp();
 
-    if (signature === mark && ui.list && ui.list.children().length) return;
+    if (signature === mark && ui.list && ui.list.children().length && !ui.list.find('.nova-skeleton,.nova-loading,.nova-note').length) return;
 
     busy = true;
     signature = mark;
@@ -4412,6 +4479,7 @@
     hopStop();
     probeStop();
     clearTimeout(timer);
+    clearTimeout(switch_guard_timer);
     lockStopWatch();
     loadingStop();
     forget();
