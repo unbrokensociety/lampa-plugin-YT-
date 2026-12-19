@@ -2881,12 +2881,29 @@
     if (!thumb || !thumb.length) return;
     var img = thumb.find('img')[0];
     if (!art || !img) return;
+    if (img.getAttribute && img.getAttribute('src') === art && thumb.hasClass('nova-card__thumb--loaded')) {
+      if (fallback) thumb.addClass('nova-card__thumb--fallback');
+      else thumb.removeClass('nova-card__thumb--fallback');
+      return;
+    }
     if (fallback) thumb.addClass('nova-card__thumb--fallback');
     else thumb.removeClass('nova-card__thumb--fallback');
     img.onload = function () { thumb.addClass('nova-card__thumb--loaded'); };
-    img.onerror = function () { thumb.removeClass('nova-card__thumb--fallback'); };
+    img.onerror = function () {
+      if (!fallback && !img._novaFbTried) {
+        img._novaFbTried = true;
+        var fb = fallbackArt();
+        if (fb && fb !== art) {
+          thumb.addClass('nova-card__thumb--fallback');
+          img.src = fb;
+          return;
+        }
+      }
+      thumb.removeClass('nova-card__thumb--fallback');
+    };
+    img._novaFbTried = false;
     img.src = art;
-    if (img.complete) thumb.addClass('nova-card__thumb--loaded');
+    if (img.complete && img.naturalWidth > 0) thumb.addClass('nova-card__thumb--loaded');
   }
 
   var card_watchers = [];
@@ -2910,6 +2927,7 @@
     if (!item || !thumb || !thumb.length) return;
     var imgNode = (item.picture && item.picture.length) ? item.picture[0] : null;
     var mediaEl = (item.origin && item.origin.length) ? item.origin.find('.lumio-prestige__media').first() : null;
+    if (!imgNode && mediaEl && mediaEl.length && mediaEl.hasClass('lumio-prestige__media--episode')) return;
     var mediaNode = (mediaEl && mediaEl.length) ? mediaEl[0] : null;
     if (!imgNode && !mediaNode) return;
 
@@ -3115,6 +3133,165 @@
     return out;
   }
 
+  var season_ep_cache = {};
+  var season_ep_pending = {};
+
+  function seasonEpCacheKey(seasonNum) {
+    var id = tmdbId() || (movie && (movie.id || movie.original_name || movie.name)) || '';
+    if (!id || !seasonNum) return '';
+    return String(id) + ':' + String(seasonNum);
+  }
+
+  function isGenericEpisodeTitle(title) {
+    var s = String(title || '').trim();
+    if (!s) return true;
+    return /^(?:серия|серія|episode|ep\.?|e|выпуск|часть|part)\s*#?\d+$/i.test(s) ||
+      /^\d+\s*(?:серия|серія|episode|ep\.?)$/i.test(s) ||
+      /^s\d+\s*e\d+$/i.test(s);
+  }
+
+  function parseSeasonEpisodesPayload(seasonObj) {
+    var map = {};
+    var eps = seasonObj && Array.isArray(seasonObj.episodes) ? seasonObj.episodes : [];
+    var stillSize = liteMode() ? 'w300' : 'w500';
+    for (var i = 0; i < eps.length; i++) {
+      var ep = eps[i];
+      if (!ep || !ep.episode_number) continue;
+      var num = parseInt(ep.episode_number, 10) || 0;
+      if (!num) continue;
+      var stillUrl = ep.still_path ? image(ep.still_path, stillSize) : '';
+      if (!stillUrl && ep.still_path && /^\/[\w\-.]+\.(?:jpe?g|png|webp)$/i.test(String(ep.still_path))) {
+        stillUrl = 'https://image.tmdb.org/t/p/' + stillSize + ep.still_path;
+      }
+      map[num] = {
+        still: stillUrl || '',
+        name: ep.name ? String(ep.name).trim() : '',
+        runtime: parseInt(ep.runtime, 10) || 0
+      };
+    }
+    return map;
+  }
+
+  function getCachedEpisodeMeta(item) {
+    if (!item || item.folder || !serial) return null;
+    var sNum = itemSeasonNumber(item);
+    var eNum = item.num || 0;
+    if (!sNum || !eNum) return null;
+    var key = seasonEpCacheKey(sNum);
+    var map = key ? season_ep_cache[key] : null;
+    return (map && map[eNum]) ? map[eNum] : null;
+  }
+
+  function applyEpisodeMetaToCard(item, card, ep) {
+    if (!item || !card || !card.length || !ep) return;
+    if (ep.still && !ownArt(item)) {
+      item._epStill = ep.still;
+      paintThumb(card.find('.nova-card__thumb'), ep.still, false);
+    }
+    if (ep.name && isGenericEpisodeTitle(item.title) && ep.name !== item.title) {
+      item._epName = ep.name;
+      card.find('.nova-card__title').text(ep.name);
+    }
+    if (ep.runtime > 0 && !item.time) {
+      var rt = runtimeText(ep.runtime * 60);
+      if (rt) {
+        item.time = rt;
+        card.find('.nova-card__time').text(rt);
+        if (item.percent > 0 && item.percent < SEEN_PERCENT) {
+          var left = Math.round((100 - item.percent) / 100 * ep.runtime * 60);
+          if (left > 0) {
+            var leftStr = text('nova_left', 'nova_skin_left') + ' ' + runtimeText(left);
+            var head = item._epName || item.title || (movie && (movie.title || movie.name)) || '';
+            var meta = metaTrim(item.meta, head);
+            meta.push(leftStr);
+            card.find('.nova-card__meta').html(meta.map(function (part) {
+              return '<span>' + esc(part) + '</span>';
+            }).join('<span class="nova-dot">\u25cf</span>'));
+          }
+        }
+      }
+    }
+  }
+
+  function loadSeasonEpisodes(seasonNum, done) {
+    if (!seasonNum || !movie) return;
+    var key = seasonEpCacheKey(seasonNum);
+    if (!key) return;
+    if (season_ep_cache[key]) {
+      if (done) done(season_ep_cache[key]);
+      return;
+    }
+    if (season_ep_pending[key]) {
+      if (done) season_ep_pending[key].push(done);
+      return;
+    }
+    season_ep_pending[key] = done ? [done] : [];
+
+    var finished = false;
+    function finish(map) {
+      if (finished) return;
+      finished = true;
+      var cbs = season_ep_pending[key] || [];
+      delete season_ep_pending[key];
+      if (map && Object.keys(map).length) {
+        season_ep_cache[key] = map;
+        for (var i = 0; i < cbs.length; i++) {
+          try { cbs[i](map); } catch (e) {}
+        }
+      }
+    }
+
+    function tryTmdbDirect() {
+      var id = tmdbId();
+      var api = null;
+      try { api = Lampa.Api && Lampa.Api.sources && Lampa.Api.sources.tmdb; } catch (e) { api = null; }
+      if (!id || !api || typeof api.get !== 'function') return finish(null);
+      try {
+        api.get('tv/' + id + '/season/' + seasonNum, {}, function (data) {
+          finish(parseSeasonEpisodesPayload(data));
+        }, function () {
+          finish(null);
+        });
+      } catch (e) {
+        finish(null);
+      }
+    }
+
+    try {
+      if (Lampa.Api && typeof Lampa.Api.seasons === 'function' && movie.id) {
+        Lampa.Api.seasons(movie, [seasonNum], function (result) {
+          var seasonObj = result && result[String(seasonNum)];
+          var map = parseSeasonEpisodesPayload(seasonObj);
+          if (map && Object.keys(map).length) finish(map);
+          else tryTmdbDirect();
+        });
+        return;
+      }
+    } catch (e) {}
+    tryTmdbDirect();
+  }
+
+  function enrichSeasonEpisodes() {
+    if (!serial || nav || !items || !items.length || !movie) return;
+    var sNum = seasonNumber();
+    if (!sNum) return;
+    var wantId = tmdbId() || (movie && movie.id) || '';
+    var key = seasonEpCacheKey(sNum);
+    if (!key || season_ep_cache[key]) return;
+
+    loadSeasonEpisodes(sNum, function (epMap) {
+      if (!inSkin() || !epMap) return;
+      var curId = tmdbId() || (movie && movie.id) || '';
+      if (curId !== wantId || seasonNumber() !== sNum) return;
+      for (var i = 0; i < items.length; i++) {
+        var it = items[i];
+        if (!it || it.folder || !it.card || !it.card.length) continue;
+        var ep = epMap[it.num];
+        if (ep) applyEpisodeMetaToCard(it, it.card, ep);
+      }
+    });
+  }
+
   function buildCard(item, compact, grid) {
     var card = $('<div class="nova-card selector">' +
       '<div class="nova-card__thumb"><img alt=""><div class="nova-card__num"><span></span></div><div class="nova-card__line"></div></div>' +
@@ -3173,7 +3350,8 @@
       card.find('.nova-card__line').remove();
       card.append('<div class="nova-card__go">' + ICON.chevron + '</div>');
     } else {
-      var art = ownArt(item);
+      var cachedEp = getCachedEpisodeMeta(item);
+      var art = ownArt(item) || (cachedEp && cachedEp.still) || item._epStill || '';
       var isFallback = false;
       if (!art) {
         art = fallbackArt();
@@ -3181,6 +3359,7 @@
       }
       paintThumb(thumb, art, isFallback);
       if (!art || isFallback) watchThumb(item, thumb);
+      if (cachedEp) applyEpisodeMetaToCard(item, card, cachedEp);
       if (item.viewed || isSeen(item)) {
         if (grid) thumb.append('<div class="nova-card__viewed">' + ICON.eye + '</div>');
         else card.find('.nova-card__side').append('<div class="nova-card__eye">' + ICON.eye + '</div>');
@@ -3216,14 +3395,26 @@
   }
 
   function digitsTime(value) {
-    var parts = String(value || '').split(':');
-    if (parts.length === 3) {
-      return (parseInt(parts[0], 10) || 0) * 3600 + (parseInt(parts[1], 10) || 0) * 60 + (parseInt(parts[2], 10) || 0);
+    var raw = String(value || '').trim();
+    if (!raw) return 0;
+    if (raw.indexOf(':') !== -1) {
+      var parts = raw.split(':');
+      if (parts.length === 3) {
+        return (parseInt(parts[0], 10) || 0) * 3600 + (parseInt(parts[1], 10) || 0) * 60 + (parseInt(parts[2], 10) || 0);
+      }
+      if (parts.length === 2) {
+        var a = parseInt(parts[0], 10) || 0;
+        var b = parseInt(parts[1], 10) || 0;
+        return a > 5 ? (a * 60 + b) : (a * 3600 + b * 60);
+      }
     }
-    if (parts.length === 2) {
-      return (parseInt(parts[0], 10) || 0) * 3600 + (parseInt(parts[1], 10) || 0) * 60;
-    }
-    return (parseInt(parts[0], 10) || 0) * 60;
+    var hm = raw.match(/(\d+)\s*(?:ч|час|год|h|hr)\D*(\d+)\s*(?:м|мин|хв|m)/i);
+    if (hm) return (parseInt(hm[1], 10) || 0) * 3600 + (parseInt(hm[2], 10) || 0) * 60;
+    var hOnly = raw.match(/(\d+)\s*(?:ч|час|год|h|hr)\b/i);
+    if (hOnly) return (parseInt(hOnly[1], 10) || 0) * 3600;
+    var mOnly = raw.match(/(\d+)\s*(?:м|мин|хв|m)/i);
+    if (mOnly) return (parseInt(mOnly[1], 10) || 0) * 60;
+    return (parseInt(raw, 10) || 0) * 60;
   }
 
   function bindPlay(node) {
@@ -3279,7 +3470,8 @@
     if (started) {
       menu.push({
         title: text('nova_from_start', 'nova_skin_from_start') + episodeSuffix(target),
-        item: target
+        item: target,
+        from_start: true
       });
     }
 
@@ -3317,7 +3509,12 @@
         },
         onSelect: function (a) {
           try { Lampa.Controller.toggle(active); } catch (e) {}
+          if (!a) return;
           if (a.jump) return uiToggle('jump');
+          if (a.from_start && a.item) {
+            timeclearLumioItem(a.item);
+            refreshMarks();
+          }
           play(a.item);
         }
       });
@@ -5129,6 +5326,7 @@
     busy = false;
     relayout();
     probeSchedule();
+    enrichSeasonEpisodes();
   }
 
   function relayout() {
@@ -5415,6 +5613,8 @@
     save('nova_lumio_source_quality', {});
     save('nova_lumio_probe', {});
     save('nova_lumio_season_cache', {});
+    season_ep_cache = {};
+    season_ep_pending = {};
     try {
       if (Lampa.Noty && typeof Lampa.Noty.show === 'function') {
         Lampa.Noty.show(label('nova_lumio_cache_cleared'));
