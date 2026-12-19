@@ -1,5430 +1,3175 @@
 (function () {
-  'use strict';
-
-  if (window.nova_skin_lumio) return;
-  window.nova_skin_lumio = true;
-
-  var ENABLED_KEY = 'nova_lumio_enabled';
-  var JUMP_FROM = 20;
-  var SEEN_PERCENT = 90;
-  var LOGO_DARK = 0.4;
-  var LOGO_DARK_SHARE = 0.45;
-  var LOGO_VISIBLE = 0.55;
-  var LOGO_BRIGHT_SHARE = 0.12;
-  var LOGO_TONE_KEY = 'nova_lumio_logo_tone2';
-  var LOGO_MEM = {};
-  var LOGO_CACHE_KEY = 'nova_lumio_logo_cache2';
-  var LOGO_RETRY = 6 * 60 * 60 * 1000;
-  var LEAVE_GRACE = 2500;
-  var LOGO_WARM = {};
-  var LOGO_BLIND = {};
-
-  var aside = false;
-
-  var SIBLING_COMPONENTS = ['lampacskaz', 'onlyskaz', 'skazonline'];
-  var SIBLING_MARKUP = '.nova__rows,.nova__list,.nova-hero,.nova-card,.z01,.z01__rows,.z01__list,.z01-hero,.z01-card';
-
-  function siblingInstalled() {
-    return !!(window.nova_online_plugin || window.onlyskaz_plugin);
-  }
-
-  function siblingComponent(current) {
-    var name = '';
-    try {
-      name = String((current && current.component) || '');
-    } catch (e) {
-      name = '';
-    }
-    if (!name) return false;
-    if (SIBLING_COMPONENTS.indexOf(name) !== -1) return true;
-    if (name === 'nova_online') return true;
-    return /skaz/i.test(name);
-  }
-
-  function siblingModern(current) {
-    if (!siblingComponent(current)) return false;
-
-    var name = '';
-    try {
-      name = String((current && current.component) || '');
-    } catch (e) {
-      name = '';
-    }
-
-    if (name === 'nova_online') return get('nova_ui_mode', 'modern') !== 'classic';
-    return get('z01_ui_mode', 'modern') !== 'classic';
-  }
-
-  function stepAside() {
-    if (aside) return;
-    aside = true;
-    inplaceStop();
-    try {
-      if (ui.root) ui.root.remove();
-      if (root) {
-        root.removeClass('nova-lumio-scope nova-lumio-chips');
-        root.find('.nova-hidden').removeClass('nova-hidden');
-      }
-    } catch (e) {}
-    switchDone();
-    lockRelease();
-    ui = {};
-    root = null;
-    host = null;
-  }
-
-  var filters = [];
-  var scrolls = [];
-
-  function get(key, def) {
-    try { return Lampa.Storage.get(key, def); } catch (e) { return def; }
-  }
-
-  function cached(key, size, def) {
-    var out;
-    try { out = Lampa.Storage.cache(key, size, def); } catch (e) { out = null; }
-    if (!out || typeof out !== 'object') {
-      out = def;
-      try { Lampa.Storage.set(key, def); } catch (e) {}
-    }
-    return out;
-  }
-
-  function save(key, value) {
-    try { Lampa.Storage.set(key, value); } catch (e) {}
-  }
-
-  function enabled() { return get(ENABLED_KEY, true) !== false; }
-  function heroEnabled() { return get('nova_lumio_hero', true) !== false; }
-  function artEnabled() { return get('nova_lumio_hero_art', true) !== false; }
-  function viewMode() { return get('nova_lumio_view', 'list'); }
-  function preferredQuality() { return get('nova_lumio_quality', 'auto'); }
-
-  function focusRing() { return get('nova_lumio_focus_style', 'ring') !== 'fill'; }
-
-  function fullScreen() { return get('nova_lumio_fullscreen', true) === true; }
-
-  function applyFullScreen() {
-    try {
-      var body = $('body');
-      if (fullScreen()) body.addClass('nova-lumio-full');
-      else body.removeClass('nova-lumio-full');
-    } catch (e) {}
-  }
-
-  function edgeFade() { return get('nova_lumio_fade', false) === true; }
-
-  function applyEdgeFade() {
-    try {
-      var body = $('body');
-      if (edgeFade()) body.addClass('nova-lumio-fade');
-      else body.removeClass('nova-lumio-fade');
-    } catch (e) {}
-  }
-
-  function applyFocusStyle() {
-    try {
-      var body = $('body');
-      if (focusRing()) body.addClass('nova-lumio-focus-ring');
-      else body.removeClass('nova-lumio-focus-ring');
-    } catch (e) {}
-  }
-
-  function scopeMode() {
-    return 'lumio';
-  }
-  function compactMobileEnabled() { return get('nova_lumio_compact_mobile', true) !== false; }
-
-  function liteMode() {
-    var mode = String(get('nova_lumio_lite', 'auto') || 'auto');
-    if (mode === 'on') return true;
-    if (mode === 'off') return false;
-    try { return Boolean(Lampa.Storage.field('light_version')); } catch (e) { return false; }
-  }
-
-  function applyLiteMode() {
-    try {
-      if (liteMode()) $('body').addClass('nova-lumio-lite');
-      else $('body').removeClass('nova-lumio-lite');
-    } catch (e) {}
-  }
-
-  function applyCompactMobile() {
-    try {
-      if (compactMobileEnabled()) $('body').addClass('nova-lumio-compact');
-      else $('body').removeClass('nova-lumio-compact');
-    } catch (e) {}
-  }
-
-  function isLumioActivity(current, box) {
-    var compName = '';
-    try { compName = String((current && current.component) || ''); } catch (e) {}
-    if (compName === 'nexusonline') return true;
-    if (box && box.length) {
-      if (box.find('.lumio-prestige,.lumio-empty,.nexus-loader').length) return true;
-    }
-    return false;
-  }
-
-  function cardSelector() {
-    return '.lumio-prestige';
-  }
-
-  function extractBgUrl(node) {
-    if (!node || !node.length) return '';
-    var styleAttr = '';
-    try { styleAttr = node.attr('style') || ''; } catch (e) { styleAttr = ''; }
-    if (!styleAttr) {
-      try { styleAttr = node.css('background-image') || ''; } catch (e) { styleAttr = ''; }
-    }
-    if (!styleAttr) return '';
-    var idx = styleAttr.indexOf('url(');
-    if (idx === -1) return '';
-    var rest = styleAttr.slice(idx + 4);
-    var end = rest.indexOf(')');
-    if (end === -1) return '';
-    var raw = rest.slice(0, end).trim();
-    if ((raw.charAt(0) === '"' && raw.charAt(raw.length - 1) === '"') ||
-        (raw.charAt(0) === "'" && raw.charAt(raw.length - 1) === "'")) {
-      raw = raw.slice(1, -1);
-    }
-    return raw && raw !== 'none' ? raw : '';
-  }
-
-  var OWN = {
-    nova_skin_watch: { ru: 'Смотреть', uk: 'Дивитися', en: 'Watch' },
-    nova_skin_continue: { ru: 'Продолжить', uk: 'Продовжити', en: 'Continue' },
-    nova_skin_from_start: { ru: 'Смотреть с начала', uk: 'Дивитися з початку', en: 'Watch from start' },
-    nova_skin_next_episode: { ru: 'Следующая', uk: 'Наступна', en: 'Next' },
-    nova_skin_first_new: { ru: 'Первая непросмотренная', uk: 'Перша непроглянута', en: 'First unwatched' },
-    nova_skin_source: { ru: 'Источник', uk: 'Джерело', en: 'Source' },
-    nova_skin_season: { ru: 'Сезон', uk: 'Сезон', en: 'Season' },
-    nova_skin_voice: { ru: 'Перевод', uk: 'Переклад', en: 'Audio' },
-    nova_skin_jump: { ru: 'Серии', uk: 'Серії', en: 'Episodes' },
-    nova_skin_jump_pick: { ru: 'Выбрать серию', uk: 'Вибрати серію', en: 'Pick an episode' },
-    nova_skin_files: { ru: 'Файлы', uk: 'Файли', en: 'Files' },
-    nova_skin_playlist: { ru: 'Плейлист', uk: 'Плейлист', en: 'Playlist' },
-    nova_skin_files_pick: { ru: 'Выбрать файл', uk: 'Вибрати файл', en: 'Pick a file' },
-    nova_skin_view: { ru: 'Вид', uk: 'Вигляд', en: 'View' },
-    nova_skin_view_list: { ru: 'Список', uk: 'Список', en: 'List' },
-    nova_skin_view_grid: { ru: 'Плитка', uk: 'Плитка', en: 'Grid' },
-    nova_skin_clarify: { ru: 'Уточнить поиск', uk: 'Уточнити пошук', en: 'Refine search' },
-    nova_skin_more_sources: { ru: 'Ещё {count}', uk: 'Ще {count}', en: '{count} more' },
-    nova_skin_season_progress: { ru: 'Просмотрено {seen} из {total}', uk: 'Переглянуто {seen} з {total}', en: 'Watched {seen} of {total}' },
-    nova_skin_season_left: { ru: 'осталось {left}', uk: 'залишилось {left}', en: '{left} left' },
-    nova_skin_season_planned: { ru: 'всего в сезоне {planned}', uk: 'усього в сезоні {planned}', en: '{planned} in the season' },
-    nova_skin_left: { ru: 'осталось', uk: 'залишилось', en: 'left' },
-    nova_skin_loading_title: { ru: 'Ищем, где посмотреть', uk: 'Шукаємо, де подивитися', en: 'Looking for a source' },
-    nova_skin_loading_start: { ru: 'Опрашиваем источники', uk: 'Опитуємо джерела', en: 'Checking sources' },
-    nova_skin_sec: { ru: ' с', uk: ' с', en: ' s' },
-    nova_skin_episode: { ru: 'Серия', uk: 'Серія', en: 'Episode' },
-    nova_skin_action: { ru: 'Действие', uk: 'Дія', en: 'Action' },
-    nova_skin_unknown: { ru: 'Неизвестно', uk: 'Невідомо', en: 'Unknown' },
-    nova_skin_voice_dub: { ru: 'Дубляж', uk: 'Дубляж', en: 'Dubbed' },
-    nova_skin_voice_mvo: { ru: 'Многоголосый', uk: 'Багатоголосий', en: 'Multi-voice' },
-    nova_skin_voice_dvo: { ru: 'Двухголосый', uk: 'Двоголосий', en: 'Two-voice' },
-    nova_skin_voice_avo: { ru: 'Авторский', uk: 'Авторський', en: 'Single-voice' },
-    nova_skin_voice_orig: { ru: 'Оригинал', uk: 'Оригінал', en: 'Original' },
-    nova_skin_voice_sub: { ru: 'Субтитры', uk: 'Субтитри', en: 'Subtitles' },
-    nova_skin_voice_other: { ru: 'Другое', uk: 'Інше', en: 'Other' },
-    nova_skin_try_source: { ru: 'Попробовать {name}', uk: 'Спробувати {name}', en: 'Try {name}' },
-    nova_skin_all_sources: { ru: 'Все источники', uk: 'Всі джерела', en: 'All sources' },
-    nova_skin_retry: { ru: 'Повторить', uk: 'Повторити', en: 'Retry' },
-    nova_skin_auto_next: { ru: 'Через {sec} сек переключимся на «{name}»', uk: 'Через {sec} с перейдемо на «{name}»', en: 'Switching to "{name}" in {sec}s' },
-    nova_skin_dead_all: { ru: 'Ни один источник ничего не нашёл', uk: 'Жодне джерело нічого не знайшло', en: 'No source found anything' },
-    nova_skin_set_enable: { ru: 'Включить Nova Skin', uk: 'Увімкнути Nova Skin', en: 'Enable Nova Skin' },
-    nova_skin_set_enable_descr: { ru: 'Единый интерфейс для всех онлайн-плагинов', uk: 'Єдиний інтерфейс для всіх онлайн-плагінів', en: 'One interface for every online plugin' },
-    nova_skin_set_enable_descr_alt: { ru: 'Единый интерфейс для всех онлайн-плагинов, кроме тех, где он уже встроен', uk: 'Єдиний інтерфейс для всіх онлайн-плагінів, крім тих, де він уже вбудований', en: 'One interface for every online plugin except those that already ship with it' },
-    nova_skin_set_hero: { ru: 'Шапка с кнопкой', uk: 'Шапка з кнопкою', en: 'Header with button' },
-    nova_skin_set_hero_descr: { ru: 'Кадр, прогресс и кнопка продолжения сверху', uk: 'Кадр, прогрес і кнопка продовження вгорі', en: 'Backdrop, progress and continue button on top' },
-    nova_skin_set_hero_art: { ru: 'Кадр в шапке', uk: 'Кадр у шапці', en: 'Backdrop in header' },
-    nova_skin_set_hero_art_descr: { ru: 'Выключите для компактной шапки без картинки', uk: 'Вимкніть для компактної шапки без картинки', en: 'Turn off for a compact header without artwork' },
-    nova_skin_set_logo: { ru: 'Логотип вместо названия', uk: 'Логотип замість назви', en: 'Logo instead of title' },
-    nova_skin_set_art_size: { ru: 'Качество кадра', uk: 'Якість кадру', en: 'Backdrop quality' },
-    nova_skin_set_art_size_descr: { ru: 'Разрешение картинки в шапке. Выше — резче, но тяжелее', uk: 'Роздільна здатність картинки в шапці. Вище — різкіше, але важче', en: 'Header artwork resolution. Higher is sharper but heavier' },
-    nova_skin_art_auto: { ru: 'Авто (по экрану)', uk: 'Авто (за екраном)', en: 'Auto (by screen)' },
-    nova_skin_art_780: { ru: 'Обычное — 780px', uk: 'Звичайна — 780px', en: 'Normal — 780px' },
-    nova_skin_art_1280: { ru: 'Высокое — 1280px', uk: 'Висока — 1280px', en: 'High — 1280px' },
-    nova_skin_art_orig: { ru: 'Максимальное (тяжёлое)', uk: 'Максимальна (важка)', en: 'Maximum (heavy)' },
-    nova_skin_set_logo_descr: { ru: 'Показывать логотип фильма в шапке, если он есть', uk: 'Показувати логотип фільму в шапці, якщо він є', en: 'Show the movie logo in the header when available' },
-    nova_skin_set_full: { ru: 'Во всю ширину экрана', uk: 'На всю ширину екрана', en: 'Full width' },
-    nova_skin_set_full_descr: { ru: 'Скрыть маленький постер и описание слева', uk: 'Сховати маленький постер і опис ліворуч', en: 'Hide the small poster and overview on the left' },
-    nova_skin_set_fade: { ru: 'Размытые края постера', uk: 'Розмиті краї постера', en: 'Faded poster edges' },
-    nova_skin_set_fade_descr: { ru: 'Растворять постер вверху по краям со всех сторон', uk: 'Розчиняти постер угорі по краях з усіх боків', en: 'Fade the header artwork out on every side' },
-    nova_skin_set_probe: { ru: 'Проверять источники в фоне', uk: 'Перевіряти джерела у фоні', en: 'Check sources in background' },
-    nova_skin_set_probe_descr: { ru: 'Отмечать рабочие точкой и показывать их качество', uk: 'Позначати робочі точкою та показувати їхню якість', en: 'Mark working ones with a dot and show their quality' },
-    nova_skin_set_probe_ext: { ru: 'Источники проверяет сам онлайн-плагин, повторный обход не нужен', uk: 'Джерела перевіряє сам онлайн-плагін, повторний обхід не потрібен', en: 'The online plugin checks sources itself, no second pass needed' },
-    nova_skin_set_switch: { ru: 'Автопереход по источникам', uk: 'Автоперехід по джерелах', en: 'Auto switch source' },
-    nova_skin_set_switch_descr: { ru: 'Если ничего не найдено, пробовать следующий рабочий источник', uk: 'Якщо нічого не знайдено, пробувати наступне робоче джерело', en: 'Try the next working source when nothing is found' },
-    nova_skin_set_view: { ru: 'Вид списка', uk: 'Вигляд списку', en: 'List layout' },
-    nova_skin_set_view_descr: { ru: 'Список или плитка (4 в ряд)', uk: 'Список або плитка (4 в ряд)', en: 'List or grid (4 per row)' },
-    nova_skin_set_quality: { ru: 'Качество по умолчанию', uk: 'Якість за замовчуванням', en: 'Default quality' },
-    nova_skin_set_quality_descr: { ru: 'Предпочтительное качество воспроизведения', uk: 'Бажана якість відтворення', en: 'Preferred playback quality' },
-    nova_skin_set_quality_auto: { ru: 'Авто', uk: 'Авто', en: 'Auto' },
-    nova_skin_set_focus: { ru: 'Выделение', uk: 'Виділення', en: 'Highlight style' },
-    nova_skin_set_focus_descr: { ru: 'Чем подсвечивать выбранную кнопку, серию или озвучку', uk: 'Чим підсвічувати вибрану кнопку, серію або озвучення', en: 'How the focused button, episode or voice is highlighted' },
-    nova_skin_set_focus_ring: { ru: 'Ободок', uk: 'Обідок', en: 'Outline' },
-    nova_skin_set_focus_fill: { ru: 'Белая заливка', uk: 'Біла заливка', en: 'White fill' },
-    nova_skin_set_scope: { ru: 'Где применять скин', uk: 'Де застосовувати скін', en: 'Where to apply skin' },
-    nova_skin_set_scope_descr: { ru: 'По умолчанию работает только в Lumio и не затрагивает другие плагины', uk: 'За замовчуванням працює тільки в Lumio і не зачіпає інші плагіни', en: 'By default applies only to Lumio without touching other plugins' },
-    nova_skin_scope_lumio: { ru: 'Только Lumio', uk: 'Тільки Lumio', en: 'Lumio only' },
-    nova_skin_scope_both: { ru: 'Lumio + Online Prestige', uk: 'Lumio + Online Prestige', en: 'Lumio + Online Prestige' },
-    nova_skin_mark_viewed: { ru: 'Отметить просмотренным', uk: 'Позначити переглянутим', en: 'Mark as watched' },
-    nova_skin_mark_unviewed: { ru: 'Снять отметку просмотра', uk: 'Зняти позначку перегляду', en: 'Mark as unwatched' },
-    nova_skin_switch_source: { ru: 'Сменить источник', uk: 'Змінити джерело', en: 'Switch source' },
-    nova_skin_open_filters: { ru: 'Фильтры (сезон / озвучка)', uk: 'Фільтри (сезон / озвучення)', en: 'Filters (season / audio)' },
-    nova_skin_toggle_view_grid: { ru: 'Вид: Сетка', uk: 'Вигляд: Сітка', en: 'View: Grid' },
-    nova_skin_toggle_view_list: { ru: 'Вид: Список', uk: 'Вигляд: Список', en: 'View: List' },
-    nova_skin_copy_title: { ru: 'Копировать название', uk: 'Копіювати назву', en: 'Copy title' },
-    nova_skin_copied: { ru: 'Скопировано', uk: 'Скопійовано', en: 'Copied' },
-    nova_skin_video_sep: { ru: 'Видео', uk: 'Відео', en: 'Video' },
-    nova_skin_more_sep: { ru: 'Еще', uk: 'Ще', en: 'More' },
-    nova_skin_mark: { ru: 'Пометить', uk: 'Позначити', en: 'Mark watched' },
-    nova_skin_unmark: { ru: 'Снять отметку', uk: 'Зняти позначку', en: 'Unmark' },
-    nova_skin_reset_time: { ru: 'Сбросить тайм-код', uk: 'Скинути тайм-код', en: 'Reset timecode' },
-    nova_skin_copy_link: { ru: 'Копировать ссылку на видео', uk: 'Копіювати посилання на відео', en: 'Copy video link' },
-    nova_skin_clear_marks: { ru: 'Очистить все метки', uk: 'Очистити всі мітки', en: 'Clear all marks' },
-    nova_skin_clear_times: { ru: 'Очистить все тайм-коды', uk: 'Очистити всі тайм-коди', en: 'Clear all timecodes' },
-    nova_skin_set_lite: { ru: 'Режим производительности', uk: 'Режим продуктивності', en: 'Performance mode' },
-    nova_skin_set_lite_descr: { ru: 'Лёгкий режим убирает тени, анимации и тяжёлый рендер на Smart TV', uk: 'Легкий режим прибирає тіні, анімації та важкий рендер на Smart TV', en: 'Lite mode disables shadows, animations and heavy effects on Smart TV' },
-    nova_skin_lite_auto: { ru: 'Авто (по настройке Lampa)', uk: 'Авто (за налаштуванням Lampa)', en: 'Auto (follows Lampa)' },
-    nova_skin_lite_on: { ru: 'Лёгкий (Smart TV)', uk: 'Легкий (Smart TV)', en: 'Lite (Smart TV)' },
-    nova_skin_lite_off: { ru: 'Полный (ПК / мощные ТВ)', uk: 'Повний (ПК / потужні ТВ)', en: 'Full (PC / fast devices)' },
-    nova_skin_set_mobile: { ru: 'Оптимизация для телефона', uk: 'Оптимізація для телефону', en: 'Mobile touch optimization' },
-    nova_skin_set_mobile_descr: { ru: 'Удобные отступы, свайп панели фильтров и компактная шапка на смартфонах', uk: 'Зручні відступи, свайп панелі фільтрів та компактна шапка на смартфонах', en: 'Larger tap targets, swipeable filter bar and compact header on phones' },
-    nova_skin_set_clear_cache: { ru: 'Сбросить кэш Nova Skin', uk: 'Скинути кеш Nova Skin', en: 'Clear Nova Skin cache' },
-    nova_skin_set_clear_cache_descr: { ru: 'Очистить кэш логотипов, тональности и запомненных балансеров', uk: 'Очистити кеш логотипів, тональності та запам’ятованих балансерів', en: 'Clear cached logos, tone analysis and remembered balancers' },
-    nova_lumio_cache_cleared: { ru: 'Кэш Nova Skin (Lumio) очищен', uk: 'Кеш Nova Skin (Lumio) очищено', en: 'Nova Skin (Lumio) cache cleared' },
-    nova_skin_set_about: { ru: 'Автор и версия', uk: 'Автор і версія', en: 'Author & version' },
-    nova_lumio_set_about_descr: { ru: 'Оригинальный Nova Skin: amikdn • Отдельное расширение только для Lumio (работает вместе с оригинальным Nova Skin без конфликтов)', uk: 'Оригінальний Nova Skin: amikdn • Окреме розширення тільки для Lumio (працює разом з оригінальним Nova Skin без конфліктів)', en: 'Original Nova Skin by amikdn • Dedicated Lumio-only extension (runs alongside original Nova Skin without conflicts)' }
-  };
-
-  try {
-    Lampa.Lang.add(OWN);
-  } catch (e) {}
-
-  function tr(key) {
-    try {
-      var value = Lampa.Lang.translate(key);
-      if (value && value !== key) return value;
-    } catch (e) {}
-    return '';
-  }
-
-  function text(key, own) {
-    return tr(key) || tr(own) || (OWN[own] ? OWN[own].ru : '');
-  }
-
-  function label(key) {
-    return tr(key) || (OWN[key] ? OWN[key].ru : '');
-  }
-
-  var ICON = {
-    play: '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M8 5v14l11-7z"></path></svg>',
-    chevron: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
-    search: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4" stroke-linecap="round"></path></svg>',
-    refresh: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 11a8 8 0 10-2.3 5.7" stroke-linecap="round"></path><path d="M20 4v7h-7" stroke-linecap="round" stroke-linejoin="round"></path></svg>',
-    grid: '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><rect x="3" y="3" width="8" height="8" rx="1.6"></rect><rect x="13" y="3" width="8" height="8" rx="1.6"></rect><rect x="3" y="13" width="8" height="8" rx="1.6"></rect><rect x="13" y="13" width="8" height="8" rx="1.6"></rect></svg>',
-    list: '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><rect x="3" y="4" width="18" height="4" rx="1.4"></rect><rect x="3" y="10" width="18" height="4" rx="1.4"></rect><rect x="3" y="16" width="18" height="4" rx="1.4"></rect></svg>',
-    eye: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" stroke-linecap="round" stroke-linejoin="round"></path><circle cx="12" cy="12" r="2.6"></circle></svg>'
-  };
-
-  function esc(value) {
-    return (value === undefined || value === null ? '' : String(value))
-      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  }
-
-  function digits(value) {
-    var found = ('' + (value === undefined || value === null ? '' : value)).match(/\d+/);
-    return found ? parseInt(found[0], 10) : 0;
-  }
-
-  var TMDB_PATH = /^\/[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp|svg)$/i;
-
-  function hostPath(path) {
-    var origin = '';
-    try { origin = String(window.location.origin || ''); } catch (e) { origin = ''; }
-    if (!/^https?:/i.test(origin)) return path;
-    return origin + path;
-  }
-
-  function image(path, size) {
-    if (!path || path === 'undefined') return '';
-    path = String(path);
-    if (/^https?:/i.test(path)) return path;
-    if (path.indexOf('//') === 0) {
-      var proto = 'https:';
-      try { proto = window.location.protocol === 'http:' ? 'http:' : 'https:'; } catch (e) {}
-      return proto + path;
-    }
-    if (!TMDB_PATH.test(path)) return path.charAt(0) === '/' ? hostPath(path) : '';
-    try { return Lampa.TMDB.image('t/p/' + (size || 'w780') + path); } catch (e) { return ''; }
-  }
-
-  function episodeNumber(value) {
-    var num = parseInt(value, 10);
-    if (!num && num !== 0) return String(value === undefined || value === null ? '' : value);
-    return num < 10 ? '0' + num : String(num);
-  }
-
-  function shortQuality(value) {
-    if (!value) return '';
-    value = String(value);
-    var match = value.match(/(2160|1440|1080|720|576|480|360)\s*p?/i);
-    if (match) {
-      var num = parseInt(match[1], 10);
-      if (num >= 2160) return '4K';
-      if (num >= 1080) return 'FHD';
-      if (num >= 720) return 'HD';
-      return 'SD';
-    }
-    if (/4k|uhd/i.test(value)) return '4K';
-    if (/fhd/i.test(value)) return 'FHD';
-    if (/\bhd\b/i.test(value)) return 'HD';
-    return '';
-  }
-
-  var QUALITY_RANK = { '4K': 4, FHD: 3, HD: 2, SD: 1 };
-  var PROBE_TTL_OK = 21600000;
-  var PROBE_TTL_EMPTY = 1800000;
-
-  var QUALITY_TTL = 604800000;
-
-  function qualityBox() {
-    var all = cached('nova_source_quality', 500, {});
-    var key;
-
-    for (key in all) {
-      if (typeof all[key] === 'string') {
-        all = {};
-        save('nova_source_quality', all);
-        break;
-      }
-    }
-
-    var now = Date.now();
-    for (key in all) {
-      var entry = all[key];
-      if (!entry || typeof entry !== 'object' || !entry.list ||
-          now - (entry.t || 0) > QUALITY_TTL) delete all[key];
-    }
-    return all;
-  }
-
-  function qualityScope() {
-    return movie && movie.id ? String(movie.id) : '';
-  }
-
-  function knownQuality(name) {
-    var id = qualityScope();
-    if (!id || !name) return '';
-    var mine = qualityBox()[id];
-    return (mine && mine.list && mine.list[name]) || '';
-  }
-
-  function rememberQuality(name, label) {
-    var id = qualityScope();
-    if (!id || !name || !label) return;
-    var all = qualityBox();
-    var mine = all[id];
-    if (!mine || typeof mine !== 'object' || !mine.list) mine = { t: 0, list: {} };
-    if ((QUALITY_RANK[label] || 0) <= (QUALITY_RANK[mine.list[name]] || 0)) return;
-    mine.list[name] = label;
-    mine.t = Date.now();
-    all[id] = mine;
-    save('nova_source_quality', all);
-  }
-
-  var PROBE_ALLY_KEYS = ['z01_probe'];
-
-  function probeAlly(id) {
-    var out = {};
-    PROBE_ALLY_KEYS.forEach(function (key) {
-      var all;
-      try { all = Lampa.Storage.cache(key, 2000, {}); } catch (e) { all = null; }
-      if (!all || typeof all !== 'object') return;
-      var mine = all[id];
-      if (!mine || typeof mine !== 'object' || !mine.list) return;
-      for (var name in mine.list) {
-        var entry = mine.list[name];
-        if (!entry || out[name]) continue;
-        out[name] = { s: entry.s, c: entry.c || 0, t: entry.t || mine.time || 0 };
-      }
-    });
-    return out;
-  }
-
-  function probeCache(id) {
-    var all = cached('nova_probe', 2000, {});
-    var mine = all[id];
-    if (!mine || typeof mine !== 'object' || !mine.list) {
-      mine = { time: Date.now(), list: {} };
-      all[id] = mine;
-    }
-    var list = mine.list || {};
-    var ally = probeAlly(id);
-    for (var name in ally) {
-      if (!list[name]) list[name] = ally[name];
-    }
-    var now = Date.now();
-    for (var key in list) {
-      var entry = list[key] || {};
-      var stamp = entry.t || mine.time || 0;
-      var ttl = entry.s === 'ok' ? PROBE_TTL_OK : PROBE_TTL_EMPTY;
-      if (now - stamp > ttl) delete list[key];
-    }
-    mine.list = list;
-    return mine;
-  }
-
-  var probe_saves = 0;
-
-  function probeSave(id, name, state, count) {
-    if (!id || !name) return;
-    probe_saves++;
-    var all = cached('nova_probe', 2000, {});
-    var mine = probeCache(id);
-    mine.list[name] = { s: state, c: count || 0, t: Date.now() };
-    all[id] = mine;
-    save('nova_probe', all);
-  }
-
-  function splitSourceName(name) {
-    name = String(name || '');
-    var badge = '';
-    var match = name.match(/\s*[-~–]\s*(2160p?|1440p?|1080p?|720p?|480p?|4k|uhd|fhd|hd)\b[^,]*$/i);
-    if (match) {
-      badge = shortQuality(match[1]);
-      if (badge) name = name.slice(0, match.index);
-    }
-    return { name: name.replace(/\s+$/, ''), badge: badge };
-  }
-
-  var VOICE_KINDS = [
-    { key: 'dub', own: 'nova_skin_voice_dub', title: 'nova_voice_dub', re: /дубляж|дублирован|\bdub\b|\bdubbing\b/i },
-    { key: 'mvo', own: 'nova_skin_voice_mvo', title: 'nova_voice_mvo', re: /многоголос|\bmvo\b|\bpmvo\b/i },
-    { key: 'dvo', own: 'nova_skin_voice_dvo', title: 'nova_voice_dvo', re: /двухголос|\bdvo\b/i },
-    { key: 'avo', own: 'nova_skin_voice_avo', title: 'nova_voice_avo', re: /авторск|одноголос|\bavo\b|\bvo\b/i },
-    { key: 'orig', own: 'nova_skin_voice_orig', title: 'nova_voice_orig', re: /оригинал|original|\beng\b|\bua\b|\bukr\b/i },
-    { key: 'sub', own: 'nova_skin_voice_sub', title: 'nova_voice_sub', re: /субтитр|sub(title)?s?\b/i }
-  ];
-
-  var VOICE_STUDIOS = [
-    { key: 'mvo', re: /lostfilm|лостфильм|tvshows|dniprofilm|невафильм|newstudio|newcomers|baibako|байбако|alexfilm|jaskier|coldfilm|колдфильм|hdrezka|rezkastudio|red head sound|sunshine|amedia|zakadry|закадры|linefilm|le-production|1win|kerob|profix|selena|октопус/i },
-    { key: 'dvo', re: /кубик в кубе|kubik|viruseproject|вирус|green ?tea|paradox/i },
-    { key: 'avo', re: /яроцк|гаврилов|володарск|сербин|горчаков|михал[её]в|живов|пучков|гоблин|кураж|дольск|есарев|карповск|визгунов/i }
-  ];
-
-  function voiceKind(title) {
-    var value = String(title || '');
-    var i;
-    for (i = 0; i < VOICE_KINDS.length; i++) {
-      if (VOICE_KINDS[i].re.test(value)) return VOICE_KINDS[i].key;
-    }
-    for (i = 0; i < VOICE_STUDIOS.length; i++) {
-      if (VOICE_STUDIOS[i].re.test(value)) return VOICE_STUDIOS[i].key;
-    }
-    return 'other';
-  }
-
-  function voiceRank(title) {
-    var kind = voiceKind(title);
-    for (var i = 0; i < VOICE_KINDS.length; i++) {
-      if (VOICE_KINDS[i].key === kind) return i;
-    }
-    return 90;
-  }
-
-  function pageSize(total) {
-    return total > 200 ? 50 : total > 80 ? 20 : 10;
-  }
-
-  function pages(total) {
-    var size = pageSize(total);
-    var out = [];
-    for (var start = 0; start < total; start += size) {
-      out.push({ start: start, end: Math.min(start + size, total) - 1 });
-    }
-    if (out.length > 1) {
-      var tail = out[out.length - 1];
-      if (tail.end - tail.start + 1 <= size / 2) {
-        out[out.length - 2].end = tail.end;
-        out.pop();
-      }
-    }
-    return out;
-  }
-
-  function pageAt(list, index) {
-    for (var i = 0; i < list.length; i++) {
-      if (index >= list[i].start && index <= list[i].end) return list[i];
-    }
-    return list[0] || { start: 0, end: -1 };
-  }
-
-  function addCSS() {
-    if (document.getElementById('nova-lumio-css')) return;
-    var style = document.createElement('style');
-    style.id = 'nova-lumio-css';
-    style.textContent = SKIN_CSS + EXTRA_CSS + CARD_CSS + FOCUS_CSS + FULL_CSS + FADE_CSS + MARK_CSS + BADGE_CSS + LOGO_CSS + LOGO_HOLD + PLATFORM_CSS + LITE_CSS;
-    (document.body || document.head).appendChild(style);
-  }
-
-  function hookFilter() {
-    if (!Lampa.Filter || Lampa.Filter.nova_lumio_wrapped) return;
-    var real = Lampa.Filter;
-
-    function Wrapped(params) {
-      var inst = new real(params);
-      var setter = inst.set;
-      inst.nova_lumio_sets = {};
-      inst.set = function (type, list) {
-        inst.nova_lumio_sets[type] = list;
-        return setter.apply(inst, arguments);
-      };
-      filters.unshift(inst);
-      if (filters.length > 24) filters.pop();
-      return inst;
-    }
-
-    Wrapped.nova_lumio_wrapped = true;
-    for (var key in real) Wrapped[key] = real[key];
-    Lampa.Filter = Wrapped;
-  }
-
-  function hookSelect() {
-    if (!Lampa.Select || Lampa.Select.nova_lumio_wrapped) return;
-    var show = Lampa.Select.show;
-    var hide = Lampa.Select.hide;
-    var close = Lampa.Select.close;
-    var opened = false;
-
-    Lampa.Select.show = function (params) {
-      if (capturing && params && params.items && params.items.length) {
-        captured = params;
-        return;
-      }
-      opened = true;
-      return show.apply(Lampa.Select, arguments);
+    'use strict';
+
+    var PLUGIN_VERSION = '6.0.0';
+    var KINOCHECK_BASE = 'https://api.kinocheck.com';
+    var KINOCHECK_API = KINOCHECK_BASE + '/trailers';
+    var VIDEO_CACHE_LIMIT = 120;
+    var TITLE_CACHE_LIMIT = 120;
+    var REACTION_CACHE_LIMIT = 120;
+    var MAX_SINGLE_PLAYLIST = 6;
+    var WATCHED_LIMIT = 200;
+    var SHELF_TTL_MS = 12 * 60 * 1000;
+    var PREFETCH_DELAY_MS = 450;
+    var INFLIGHT_TIMEOUT_MS = 15000;
+
+    var video_cache = {};
+    var video_cache_keys = [];
+    var title_cache = {};
+    var title_cache_keys = [];
+    var reaction_cache = {};
+    var reaction_cache_keys = [];
+    var inflight_videos = {};
+    var shelf_cache = {};
+    var prefetch_timer = null;
+    var prefetch_net = null;
+    var prefetch_key = null;
+    var activePlayback = null;
+    var endScreenNode = null;
+    var endScreenTimer = null;
+
+    var REGION_MAP = {
+        uk: 'UA',
+        ru: 'RU',
+        pl: 'PL',
+        de: 'DE',
+        be: 'BY',
+        en: 'US'
     };
 
-    if (typeof hide === 'function') {
-      Lampa.Select.hide = function () {
-        opened = false;
-        try {
-          return hide.apply(Lampa.Select, arguments);
-        } catch (e) {}
-      };
+    var GENRE_LIST = [
+        { id: '28', key: 'ft_g_action' },
+        { id: '878', key: 'ft_g_scifi' },
+        { id: '27', key: 'ft_g_horror' },
+        { id: '35', key: 'ft_g_comedy' },
+        { id: '53', key: 'ft_g_thriller' },
+        { id: '18', key: 'ft_g_drama' },
+        { id: '14', key: 'ft_g_fantasy' },
+        { id: '16', key: 'ft_g_animation' },
+        { id: '80', key: 'ft_g_crime' },
+        { id: '12', key: 'ft_g_adventure' }
+    ];
+
+    function storageGet(key, fallback) {
+        if (typeof Lampa !== 'undefined' && Lampa.Storage && Lampa.Storage.get) {
+            return Lampa.Storage.get(key, fallback);
+        }
+        return fallback;
     }
 
-    if (typeof close === 'function') {
-      Lampa.Select.close = function () {
-        if (!opened) return;
-        opened = false;
-        try {
-          return close.apply(Lampa.Select, arguments);
-        } catch (e) {}
-      };
+    function storageBool(key, defaultVal) {
+        var val = storageGet(key, defaultVal);
+        if (typeof val === 'boolean') return val;
+        if (val === 'true' || val === 1 || val === '1') return true;
+        if (val === 'false' || val === 0 || val === '0') return false;
+        return Boolean(defaultVal);
     }
 
-    try {
-      Lampa.Select.listener.follow('hide', function () {
-        opened = false;
-      });
-    } catch (e) {}
+    function storageField(key, fallback) {
+        if (typeof Lampa !== 'undefined' && Lampa.Storage && Lampa.Storage.field) {
+            var val = Lampa.Storage.field(key);
+            if (typeof val === 'undefined' || val === '') return fallback;
+            return val;
+        }
+        return fallback;
+    }
 
-    Lampa.Select.nova_lumio_wrapped = true;
-  }
+    function storageSet(key, val) {
+        if (typeof Lampa !== 'undefined' && Lampa.Storage && Lampa.Storage.set) {
+            Lampa.Storage.set(key, val);
+        }
+    }
 
-  function learnUrl(url) {
-    var value = String(url == null ? '' : url);
-    if (!/(?:\/api)?\/lite\/[^\/?&]+|(?:lumio\.[a-z0-9-]+|mitsu\.tv|bwa\.ad)\//i.test(value)) return;
-    if (value.indexOf('lite/events') !== -1) return;
-    probe_url = value;
-  }
+    function shortText(text, maxLen) {
+        var str = String(text || '');
+        if (typeof Lampa !== 'undefined' && Lampa.Utils && Lampa.Utils.shortText) {
+            return Lampa.Utils.shortText(str, maxLen);
+        }
+        return str.length > maxLen ? str.slice(0, maxLen) + '...' : str;
+    }
 
-  function hookRequest() {
-    if (!Lampa.Reguest || Lampa.Reguest.nova_lumio_wrapped) return;
-    var real = Lampa.Reguest;
+    function normalizeLangCode(raw) {
+        if (!raw || typeof raw !== 'string') return 'ru';
+        return raw.split('-')[0].split('_')[0].toLowerCase();
+    }
 
-    function Wrapped() {
-      var inst = new real();
-      ['native', 'silent', 'timeout', 'clear'].forEach(function (name) {
-        if (typeof inst[name] !== 'function') return;
-        if (name === 'timeout' || name === 'clear') return;
-        var origin = inst[name];
-        inst[name] = function (url) {
-          try { learnUrl(url); } catch (e) {}
-          return origin.apply(inst, arguments);
+    function getUiLang() {
+        return normalizeLangCode(storageGet('language', 'ru'));
+    }
+
+    function getContentLang() {
+        var pref = storageGet('ft_trailer_lang', 'auto');
+        if (pref && pref !== 'auto') return normalizeLangCode(pref);
+        var tmdbLang = storageGet('tmdb_lang', '');
+        if (tmdbLang && typeof tmdbLang === 'string') return normalizeLangCode(tmdbLang);
+        return getUiLang();
+    }
+
+    function getLangMode() {
+        var mode = storageGet('ft_lang_mode', 'lang_first');
+        if (mode === 'type_first' || mode === 'strict' || mode === 'lang_first') return mode;
+        return 'lang_first';
+    }
+
+    function getRegion() {
+        var pref = storageGet('ft_region', 'auto');
+        if (pref === 'global') return '';
+        if (pref && pref !== 'auto') return String(pref).toUpperCase();
+        var lang = getContentLang();
+        return REGION_MAP[lang] || '';
+    }
+
+    function getKinocheckLang() {
+        return getContentLang() === 'de' ? 'de' : 'en';
+    }
+
+    function getPlayerMode() {
+        var mode = storageGet('ft_player_mode', 'auto');
+        return mode === 'youtube' ? 'youtube' : 'auto';
+    }
+
+    function getFavGenre() {
+        var g = String(storageGet('ft_fav_genre', 'none') || 'none');
+        for (var i = 0; i < GENRE_LIST.length; i++) {
+            if (GENRE_LIST[i].id === g) return g;
+        }
+        return 'none';
+    }
+
+    function getGenreLangKey(genreId) {
+        for (var i = 0; i < GENRE_LIST.length; i++) {
+            if (GENRE_LIST[i].id === String(genreId)) return GENRE_LIST[i].key;
+        }
+        return '';
+    }
+
+    function getMinRating() {
+        var r = parseFloat(storageGet('ft_min_rating', '0'));
+        return isFinite(r) && r > 0 ? r : 0;
+    }
+
+    function isOnlyTrailersEnabled() {
+        return storageBool('ft_only_trailers', false);
+    }
+
+    function isPrefetchEnabled() {
+        return storageBool('ft_prefetch', true);
+    }
+
+    function isDedupEnabled() {
+        return storageBool('ft_dedup_shelves', true);
+    }
+
+    function isHideWatchedEnabled() {
+        return storageBool('ft_hide_watched', false);
+    }
+
+    function isFullButtonEnabled() {
+        return storageBool('ft_full_button', true);
+    }
+
+    function isHideCubMenuEnabled() {
+        return storageBool('ft_hide_cub_menu', true);
+    }
+
+    function isShowKinocheck() {
+        return storageBool('ft_show_kinocheck', true);
+    }
+
+    function isShowAnime() {
+        return storageBool('ft_show_anime', true);
+    }
+
+    function isShowTv() {
+        return storageBool('ft_show_tv', true);
+    }
+
+    function isShowFuture() {
+        return storageBool('ft_show_future', true);
+    }
+
+    function isLocalizeKcEnabled() {
+        return storageBool('ft_localize_kc', true);
+    }
+
+    function getEndScreenMode() {
+        var m = storageGet('ft_end_screen', 'auto_8');
+        if (m === 'auto_5' || m === 'auto_8' || m === 'manual' || m === 'off') return m;
+        return 'auto_8';
+    }
+
+    function isEndScreenEnabled() {
+        return getEndScreenMode() !== 'off';
+    }
+
+    function isCubReactionsEnabled() {
+        return storageBool('ft_cub_reactions', true);
+    }
+
+    function isShowCubShelf() {
+        return storageBool('ft_show_cub', true);
+    }
+
+    function getCubBaseUrl() {
+        var proto = (Lampa.Utils && typeof Lampa.Utils.protocol === 'function') ? Lampa.Utils.protocol() : 'https://';
+        var domain = (Lampa.Manifest && Lampa.Manifest.cub_domain) ? Lampa.Manifest.cub_domain : 'cub.red';
+        return proto + domain;
+    }
+
+    function formatIsoDate(offsetDays) {
+        var d = new Date(Date.now() + (offsetDays || 0) * 86400000);
+        var y = d.getFullYear();
+        var m = d.getMonth() + 1;
+        var day = d.getDate();
+        return y + '-' + (m < 10 ? '0' + m : m) + '-' + (day < 10 ? '0' + day : day);
+    }
+
+    function formatViews(num) {
+        var n = Number(num);
+        if (!isFinite(n) || n <= 0) return '';
+        if (n >= 1000000) return (n / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
+        if (n >= 1000) return Math.round(n / 1000) + 'K';
+        return String(Math.round(n));
+    }
+
+    function formatReleaseLabel(dateStr) {
+        if (!dateStr || typeof dateStr !== 'string') return '';
+        var parts = dateStr.slice(0, 10).split('-');
+        if (parts.length !== 3) return dateStr.slice(0, 4);
+        var todayIso = formatIsoDate(0);
+        if (dateStr.slice(0, 10) > todayIso) {
+            return parts[2] + '.' + parts[1] + '.' + parts[0];
+        }
+        return parts[0];
+    }
+
+    function buildIncludeLangs(lang) {
+        var base = [lang, 'uk', 'ru', 'en', 'de', 'pl', 'zh'];
+        var out = [];
+        for (var i = 0; i < base.length; i++) {
+            if (base[i] && out.indexOf(base[i]) === -1) out.push(base[i]);
+        }
+        out.push('null');
+        return out.join(',');
+    }
+
+    function tmdbUrl(path, page, withRegion) {
+        var sep = path.indexOf('?') === -1 ? '?' : '&';
+        var url = path + sep + 'language=' + getContentLang() + '&api_key=' + Lampa.TMDB.key();
+        if (page) url += '&page=' + page;
+        if (withRegion) {
+            var region = getRegion();
+            if (region) url += '&region=' + region;
+        }
+        return Lampa.TMDB.api(url);
+    }
+
+    function isCardTv(card) {
+        if (!card) return false;
+        if (card.media_type === 'tv') return true;
+        if (card.media_type === 'movie') return false;
+        return !card.title && Boolean(card.name);
+    }
+
+    function filterTmdbResults(results, applyRatingFilter) {
+        var out = [];
+        var minRate = applyRatingFilter ? getMinRating() : 0;
+        if (!results || !results.length) return out;
+        for (var i = 0; i < results.length; i++) {
+            var item = results[i];
+            if (!item || !item.id) continue;
+            if (item.media_type === 'person') continue;
+            if (item.adult === true) continue;
+            if (!item.backdrop_path && !item.poster_path) continue;
+            if (minRate > 0) {
+                var vote = Number(item.vote_average || 0);
+                if (isFinite(vote) && vote > 0 && vote < minRate) continue;
+            }
+            out.push(item);
+        }
+        return out;
+    }
+
+    function normalizeKinocheckItem(item) {
+        if (!item || !item.youtube_video_id) return null;
+        return {
+            id: item.youtube_video_id,
+            kinocheck_id: item.id || '',
+            tmdb_id: item.resource && item.resource.tmdb_id ? item.resource.tmdb_id : 0,
+            media_type: item.resource && item.resource.type === 'show' ? 'tv' : 'movie',
+            title: item.title || '',
+            name: item.title || '',
+            thumbnail: item.thumbnail || '',
+            youtube_thumbnail: item.youtube_thumbnail || ('https://img.youtube.com/vi/' + item.youtube_video_id + '/hqdefault.jpg'),
+            release_date: item.published ? String(item.published).slice(0, 10) : '',
+            views: item.views || 0,
+            lang_code: item.language || 'en',
+            is_kinocheck: true
         };
-      });
-      return inst;
     }
 
-    Wrapped.nova_lumio_wrapped = true;
-    for (var key in real) Wrapped[key] = real[key];
-    Wrapped.prototype = real.prototype;
-    Lampa.Reguest = Wrapped;
-  }
+    function parseKinocheckList(json, page) {
+        var results = [];
+        var i, item, normalized;
 
-  function hookXHR() {
-    try {
-      if (!window.XMLHttpRequest || XMLHttpRequest.prototype.nova_lumio_wrapped) return;
-      var open = XMLHttpRequest.prototype.open;
-      if (typeof open !== 'function') return;
-      XMLHttpRequest.prototype.open = function (method, url) {
-        try { learnUrl(url); } catch (e) {}
-        return open.apply(this, arguments);
-      };
-      XMLHttpRequest.prototype.nova_lumio_wrapped = true;
-    } catch (e) {}
-  }
+        if (json && json.error) {
+            return { page: page || 1, total_pages: 1, results: [] };
+        }
 
-  function hookScroll() {
-    if (!Lampa.Scroll || Lampa.Scroll.nova_lumio_wrapped) return;
-    var real = Lampa.Scroll;
+        if (Object.prototype.toString.call(json) === '[object Array]') {
+            for (i = 0; i < json.length; i++) {
+                normalized = normalizeKinocheckItem(json[i]);
+                if (normalized) results.push(normalized);
+            }
+        } else if (json && typeof json === 'object') {
+            for (var key in json) {
+                if (Object.prototype.hasOwnProperty.call(json, key) && key !== '_metadata') {
+                    item = json[key];
+                    normalized = normalizeKinocheckItem(item);
+                    if (normalized) results.push(normalized);
+                }
+            }
+        }
 
-    function Wrapped(params) {
-      var inst = new real(params);
-      scrolls.unshift(inst);
-      if (scrolls.length > 24) scrolls.pop();
-      return inst;
+        var meta = json && json._metadata ? json._metadata : {};
+        return {
+            page: meta.page || page || 1,
+            total_pages: meta.total_pages || 1,
+            results: results
+        };
     }
 
-    Wrapped.nova_lumio_wrapped = true;
-    for (var key in real) Wrapped[key] = real[key];
-    Lampa.Scroll = Wrapped;
-  }
+    function pushUniqueVideo(list, video) {
+        if (!video || !video.key) return;
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].key === video.key) return;
+        }
+        list.push(video);
+    }
 
-  function hookController() {
-    if (!Lampa.Controller || Lampa.Controller.nova_lumio_wrapped) return;
-    var add = Lampa.Controller.add;
+    function classifyKinocheckType(raw) {
+        var cats = raw && raw.categories && raw.categories.length ? raw.categories.join(' ').toLowerCase() : '';
+        var title = raw && raw.title ? String(raw.title).toLowerCase() : '';
+        if (cats.indexOf('teaser') !== -1) return 'Teaser';
+        if (cats.indexOf('trailer') !== -1) return 'Trailer';
+        if (cats.indexOf('news') !== -1 || title.indexOf('kinocheck news') !== -1) return 'Clip';
+        if (cats.indexOf('clip') !== -1 || cats.indexOf('interview') !== -1 || cats.indexOf('featurette') !== -1) return 'Clip';
+        if (title.indexOf('teaser') !== -1) return 'Teaser';
+        if (title.indexOf('trailer') !== -1) return 'Trailer';
+        return 'Clip';
+    }
 
-    Lampa.Controller.add = function (name, object) {
-      if (name === 'content' && object && !object.nova_lumio_hooked) {
-        object.nova_lumio_hooked = true;
+    function parseKinocheckVideos(json) {
+        var list = [];
+        var i;
+        if (!json || json.error) return list;
 
-        if (typeof object.up === 'function') {
-          var up = object.up;
-          object.up = function () {
-            pressMark();
-            if (novaUp()) return;
-            return up.apply(this, arguments);
-          };
+        function convert(raw, forceTrailer) {
+            if (!raw || !raw.youtube_video_id) return null;
+            var vType = forceTrailer ? 'Trailer' : classifyKinocheckType(raw);
+            return {
+                name: raw.title || 'Trailer',
+                key: raw.youtube_video_id,
+                site: 'YouTube',
+                type: vType,
+                iso_639_1: raw.language || 'en',
+                official: vType === 'Trailer' || vType === 'Teaser'
+            };
         }
-        if (typeof object.down === 'function') {
-          var down = object.down;
-          object.down = function () {
-            pressMark();
-            if (novaDown()) return;
-            return down.apply(this, arguments);
-          };
+
+        if (Object.prototype.toString.call(json) === '[object Array]') {
+            for (i = 0; i < json.length; i++) {
+                pushUniqueVideo(list, convert(json[i], false));
+            }
+        } else if (typeof json === 'object') {
+            if (json.trailer) pushUniqueVideo(list, convert(json.trailer, true));
+            if (json.videos && json.videos.length) {
+                for (i = 0; i < json.videos.length; i++) {
+                    pushUniqueVideo(list, convert(json.videos[i], false));
+                }
+            }
         }
-        if (typeof object.right === 'function') {
-          var right = object.right;
-          object.right = function () {
-            pressMark();
-            if (novaRight()) return;
-            return right.apply(this, arguments);
-          };
+        return list;
+    }
+
+    var RE_SHORTS = /(#shorts?\b|\byoutube\s*shorts?\b|\byoutubeshorts\b|\bshorts\b|шортс|\btiktok\b|#tiktok|\breels\b|\bvertical\b|\b9\s*:\s*16\b|\b15[\s-]*sec\b|\b30[\s-]*sec\b|\b15s\b|\b30s\b|\bcountdown\b)/i;
+    var RE_JUNK_PROMO = /(\btv\s*spot\b|\bspot\s*#?\d*\b|\bpromo\b|\bcommercial\b|behind\s+the\s+scenes|featurette|making\s+of|\binterview\b|интервью|о\s+с[ъь]емках|о\s+съёмках|за\s+кадром|\bbloopers\b|gag\s+reel|deleted\s+scene|extended\s+clip|movie\s+clip|official\s+clip|sneak\s+peek|opening\s+scene|ending\s+explained|easter\s+eggs|\bbreakdown\b|\breaction\b|\breview\b|\bsoundtrack\b|music\s+video|lyric\s+video|kinocheck\s+news|\btop\s*10\b|\brecap\b|отрывок|сцена\s+из\s+фильма|tickets\s+on\s+sale|get\s+tickets|buy\s+tickets|в\s+кино\s+с|билеты\s+в\s+продаже)/i;
+    var RE_STRONG_TRAILER = /(official\s+(main\s+|final\s+)?trailer|main\s+trailer|final\s+trailer|официальный\s+трейлер|дублированный\s+трейлер|русский\s+трейлер|український\s+трейлер)/i;
+
+    function isShortVideo(v) {
+        if (!v) return false;
+        var name = v.name ? String(v.name) : '';
+        if (RE_SHORTS.test(name)) return true;
+        if (v.url && String(v.url).indexOf('/shorts/') !== -1) return true;
+        return false;
+    }
+
+    function isPromoOrJunkVideo(v) {
+        if (!v) return false;
+        var name = v.name ? String(v.name) : '';
+        if (RE_STRONG_TRAILER.test(name)) return false;
+        if (RE_JUNK_PROMO.test(name)) return true;
+        var t = v.type ? String(v.type) : '';
+        if (t === 'Clip' || t === 'Featurette' || t === 'Behind the Scenes' || t === 'Bloopers' || t === 'Opening Credits') {
+            return true;
         }
-        if (typeof object.left === 'function') {
-          var left = object.left;
-          object.left = function () {
-            pressMark();
-            if (novaLeft()) return;
-            return left.apply(this, arguments);
-          };
+        return false;
+    }
+
+    function filterVideoTypes(list) {
+        if (!list || !list.length) return [];
+        var onlyTrailers = isOnlyTrailersEnabled();
+        var tier1 = [];
+        var tier2 = [];
+        var tier3 = [];
+        var i, v, t, isShort, isJunk;
+
+        for (i = 0; i < list.length; i++) {
+            v = list[i];
+            if (!v || !v.key) continue;
+            t = v.type ? String(v.type) : '';
+            isShort = isShortVideo(v);
+            isJunk = isPromoOrJunkVideo(v);
+
+            if (!isShort) tier3.push(v);
+
+            if (onlyTrailers) {
+                if ((t === 'Trailer' || t === 'Teaser') && !isShort) {
+                    tier2.push(v);
+                    if (!isJunk) tier1.push(v);
+                }
+            } else {
+                if (!isShort && !isJunk) tier1.push(v);
+            }
         }
-        if (typeof object.toggle === 'function') {
-          var toggle = object.toggle;
-          object.toggle = function () {
-            if (!scoped() || !ui.root) return toggle.apply(this, arguments);
-            var frozen = (lockActive() || ui_open) ? scrollFreeze() : null;
-            var result = toggle.apply(this, arguments);
-            keepFocus();
-            scrollThaw(frozen);
-            return result;
-          };
-        }
-      }
-      return add.apply(Lampa.Controller, arguments);
+
+        if (tier1.length) return tier1;
+        if (tier2.length) return tier2;
+        if (tier3.length) return tier3;
+        return list;
+    }
+
+    var CUB_REACTION_ICONS = {
+        fire: '🔥',
+        nice: '👍',
+        think: '🤔',
+        bore: '😴',
+        shit: '💩'
     };
 
-    Lampa.Controller.nova_lumio_wrapped = true;
-  }
-
-  function activeFilter(root) {
-    for (var i = 0; i < filters.length; i++) {
-      try {
-        if ($.contains(root[0], filters[i].render()[0])) return filters[i];
-      } catch (e) {}
-    }
-    return null;
-  }
-
-  function activeScroll(node) {
-    for (var i = 0; i < scrolls.length; i++) {
-      try {
-        var render = scrolls[i].render();
-        if (render && render.length && $.contains(render[0], node)) return scrolls[i];
-      } catch (e) {}
-    }
-    return null;
-  }
-
-  function scrollAim(node) {
-    try {
-      var box = $(node).closest('.scroll');
-      if (!box.length) return node;
-      var seat = box[0].offsetHeight || 0;
-      var drop = $(node).closest('.nova-drop');
-      if (drop.length) {
-        var deep = drop[0].offsetHeight || 0;
-        if (!seat || !deep) return node;
-        if (deep > seat - 4) return node;
-        return drop[0];
-      }
-      var hero = $(node).closest('.nova-hero');
-      if (!hero.length) return node;
-      var high = hero[0].offsetHeight || 0;
-      if (!high) return node;
-      if (high > seat - 4) return node;
-      return hero[0];
-    } catch (e) {
-      return node;
-    }
-  }
-
-  function scrollSeen(node) {
-    try {
-      var box = $(node).closest('.scroll');
-      if (!box.length) return false;
-      var high = box[0].offsetHeight || 0;
-      if (!high) return false;
-      var top = node.getBoundingClientRect().top - box[0].getBoundingClientRect().top;
-      return top > -1 && (top + (node.offsetHeight || 0)) <= high + 1;
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function gentleMark(span) {
-    gentle_until = Date.now() + (span || 400);
-  }
-
-  function gentleNow() {
-    return Date.now() < gentle_until;
-  }
-
-  function scrollTo(element, gentle) {
-    var node = element instanceof jQuery ? element[0] : element;
-    if (!node) return;
-    node = scrollAim(node);
-    if ((gentle || gentleNow()) && scrollSeen(node)) return;
-    if ((gentle || gentleNow()) && handNow() && !pressNow()) return;
-    var scroll = activeScroll(node);
-    if (scroll) {
-      try {
-        scroll.update($(node), true);
-        return;
-      } catch (e) {}
-    }
-    try {
-      var box = $(node).closest('.scroll');
-      if (!box.length) return;
-      var body = box.find('.scroll__body').first();
-      if (!body.length) return;
-      var top = node.getBoundingClientRect().top - box[0].getBoundingClientRect().top;
-      var seat = box[0].offsetHeight || 0;
-      var lift = Math.round(Math.max(20, seat / 2 - (node.offsetHeight || 0) / 2));
-      var style = body[0].style['-webkit-transform'] || body[0].style.transform || '';
-      if (style.indexOf('translate') !== -1) {
-        var pair = style.match(/-?[\d.]+px,\s*(-?[\d.]+)px/);
-        var now = pair ? parseFloat(pair[1]) || 0 : 0;
-        var next = Math.min(0, Math.round(now - top + lift));
-        body[0].style['-webkit-transform'] = 'translate3d(0px, ' + next + 'px, 0px)';
-        body[0].style.transform = 'translate3d(0px, ' + next + 'px, 0px)';
-      } else {
-        box[0].scrollTop = Math.max(0, box[0].scrollTop + top - lift);
-      }
-    } catch (e) {}
-  }
-
-  function contentEnable() {
-    try {
-      var now = Lampa.Controller.enabled();
-      if (now && now.name === 'content') return;
-    } catch (e) {}
-    try { Lampa.Controller.enable('content'); } catch (e) {}
-  }
-
-  function scrollFreeze() {
-    if (!ui.root) return null;
-    try {
-      var body = ui.root.closest('.scroll').find('.scroll__body').first();
-      if (!body.length) return null;
-      body.addClass('notransition');
-      return body;
-    } catch (e) {}
-    return null;
-  }
-
-  function scrollThaw(body) {
-    if (!body) return;
-    setTimeout(function () {
-      try { body.removeClass('notransition'); } catch (e) {}
-    }, 0);
-  }
-
-  function dropRow() {
-    if (!ui_open || !ui.rows || !ui.rows.length) return null;
-    var row = ui.rows.find('.nova-drop').first();
-    return row.length ? row : null;
-  }
-
-  function dropShow() {
-    var row = dropRow();
-    if (!row) return;
-    try {
-      var node = row[0];
-      var box = row.closest('.scroll');
-      if (!box.length) return;
-      var seat = box[0].offsetHeight || 0;
-      var deep = node.offsetHeight || 0;
-      if (!seat || !deep) return;
-      var top = node.getBoundingClientRect().top - box[0].getBoundingClientRect().top;
-      var fits = deep <= seat - 4;
-      if (fits) {
-        if (top > -1 && top + deep <= seat + 1) return;
-      } else {
-        if (top > -1 && top <= 24) return;
-        if (last && $.contains(node, last) && scrollSeen(last) &&
-            last.getBoundingClientRect().top > node.getBoundingClientRect().top + 4) return;
-      }
-      var scroll = activeScroll(node);
-      if (scroll) {
-        try {
-          scroll.update(row, fits);
-          return;
-        } catch (e) {}
-      }
-      var body = box.find('.scroll__body').first();
-      if (!body.length) return;
-      var lift = fits ? Math.round((seat - deep) / 2) : 4;
-      var style = body[0].style['-webkit-transform'] || body[0].style.transform || '';
-      if (style.indexOf('translate') !== -1) {
-        var pair = style.match(/-?[\d.]+px,\s*(-?[\d.]+)px/);
-        var now = pair ? parseFloat(pair[1]) || 0 : 0;
-        var next = Math.min(0, Math.round(now - top + lift));
-        body[0].style['-webkit-transform'] = 'translate3d(0px, ' + next + 'px, 0px)';
-        body[0].style.transform = 'translate3d(0px, ' + next + 'px, 0px)';
-      } else {
-        box[0].scrollTop = Math.max(0, box[0].scrollTop + top - lift);
-      }
-    } catch (e) {}
-  }
-
-  function dropShowSoon() {
-    setTimeout(dropShow, 0);
-    setTimeout(dropShow, 140);
-  }
-
-  var ui = {};
-  var root = null;
-  var host = null;
-  var items = [];
-  var groups = { season: null, voice: null, sort: null };
-  var extras = [];
-  var extra_menu = null;
-  var capturing = false;
-  var captured = null;
-  var chip_actions = {};
-  var filter = null;
-  var movie = null;
-  var serial = false;
-  var nav = false;
-  var last = null;
-
-  var ui_open = '';
-  var ui_focus = '';
-  var ui_lock = '';
-  var ui_lock_time = 0;
-  var ui_lock_span = 8000;
-  var lock_timer = null;
-  var focusing = false;
-  var press_at = 0;
-  var gentle_until = 0;
-  var ui_page = -1;
-  var ui_page_focus = -1;
-  var ui_all_sources = false;
-  var signature = '';
-  var note_sig = '';
-  var busy = false;
-
-  var pending = null;
-  var switch_observer = null;
-  var leave_guard = null;
-
-  function forget() {
-    if (pendingLive() && ui.root) {
-      root = null;
-      host = null;
-      items = [];
-      groups = { season: null, voice: null, sort: null };
-      extras = [];
-      filter = null;
-      signature = '';
-      note_sig = '';
-      busy = false;
-      ui_open = '';
-      ui_page = -1;
-      ui_page_focus = -1;
-      return;
+    function formatCubReactions(rawList) {
+        if (!rawList || !rawList.length) return [];
+        var copy = [];
+        for (var i = 0; i < rawList.length; i++) {
+            var item = rawList[i];
+            if (item && item.type && CUB_REACTION_ICONS[item.type] && Number(item.counter) > 0) {
+                copy.push({
+                    type: item.type,
+                    icon: CUB_REACTION_ICONS[item.type],
+                    counter: Number(item.counter)
+                });
+            }
+        }
+        copy.sort(function (a, b) { return b.counter - a.counter; });
+        return copy.slice(0, 3);
     }
 
-    pending = null;
-    inplaceStop();
-    ui = {};
-    root = null;
-    host = null;
-    items = [];
-    groups = { season: null, voice: null, sort: null };
-    extras = [];
-    extra_menu = null;
-    captured = null;
-    capturing = false;
-    filter = null;
-    movie = null;
-    last = null;
-    ui_open = '';
-    ui_focus = '';
-    ui_lock = '';
-    ui_lock_time = 0;
-    focusing = false;
-    ui_page = -1;
-    ui_page_focus = -1;
-    ui_all_sources = false;
-    signature = '';
-    note_sig = '';
-    busy = false;
-  }
-
-  function readGroups(inst) {
-    var out = { season: null, voice: null, sort: null };
-    if (!inst || !inst.nova_lumio_sets) return out;
-
-    (inst.nova_lumio_sets.filter || []).forEach(function (group) {
-      if (!group || !group.items || !group.items.length) return;
-      if (group.stype === 'season') out.season = group;
-      if (group.stype === 'voice') out.voice = group;
-    });
-
-    var sort = inst.nova_lumio_sets.sort || [];
-    if (sort.length) out.sort = sort;
-    return out;
-  }
-
-  function scope() {
-    if (!enabled() || aside) return null;
-
-    var current;
-    try { current = Lampa.Activity.active(); } catch (e) { return null; }
-    if (!current || !current.activity) return null;
-    if (siblingModern(current)) {
-      stepAside();
-      return null;
-    }
-
-    var box;
-    try { box = current.activity.render(); } catch (e) { return null; }
-    if (!box || !box.length) return null;
-    if (!box.hasClass('explorer')) box = box.find('.explorer').first();
-    if (!box.length) return null;
-
-    if (!isLumioActivity(current, box)) return null;
-
-    var body = box.find('.explorer__files-body .scroll__body').first();
-    if (!body.length) return null;
-    if (body.find('.torrent-item').length) return null;
-
-    if (!body.find('.nova-lumio-root').length && body.find(SIBLING_MARKUP).length) {
-      stepAside();
-      return null;
-    }
-
-    var card = current.movie || current.card;
-    if (!card) return null;
-
-    return { root: box, body: body, movie: card };
-  }
-
-  function sourceTitle() {
-    var sort = groups.sort || [];
-    for (var i = 0; i < sort.length; i++) {
-      if (sort[i].selected) return sort[i].title || '';
-    }
-    return sort.length ? (sort[0].title || '') : '';
-  }
-
-  var KNOWN_BUTTONS = '.filter--search,.filter--sort,.filter--filter,.filter--back,.filter--reset';
-
-  function readExtras() {
-    var out = [];
-    if (!root) return out;
-    var head = root.find('.explorer__files-head').first();
-    if (!head.length) return out;
-    var noNativeFilters = !groups.season && !groups.voice;
-
-    head.find('.simple-button.selector, .filter--serial.selector').each(function () {
-      var node = $(this);
-      if (node.closest('.nova-lumio-root').length) return;
-      if (node.hasClass('hide') || node.closest('.nexus-controls-hidden').length) return;
-      var isFilterBtn = node.is('.filter--filter');
-      if (node.is(KNOWN_BUTTONS) && !(isFilterBtn && noNativeFilters)) return;
-      var label = node.children('span').first().text().trim();
-      var value = node.children('div').not('.hide').last().text().trim();
-      if (!value) value = node.children('div').last().text().trim();
-      if (!label && !value) return;
-      out.push({ node: node, label: label, value: value || label });
-    });
-    return out;
-  }
-
-  function extrasStamp() {
-    return extras.map(function (entry) {
-      return entry.label + '=' + entry.value;
-    }).join(',');
-  }
-
-  function focusKey(item) {
-    var name = item ? String(item.source || item.title || '') : '';
-    return 'src:' + name.replace(/["\\]/g, '');
-  }
-
-  function currentSourceKey() {
-    var sort = groups.sort || [];
-    for (var i = 0; i < sort.length; i++) {
-      if (sort[i].selected) return sort[i].source || sort[i].title || '';
-    }
-    return '';
-  }
-
-  function seasonNumber() {
-    return groups.season ? digits(groups.season.subtitle) : 0;
-  }
-
-  function partTitle(value) {
-    var raw = String(value == null ? '' : value).trim();
-    if (!raw) return '';
-    var num = digits(raw);
-    return num ? String(num) : raw;
-  }
-
-  function artSize() {
-    var want = String(get('nova_lumio_art_size', 'auto') || 'auto');
-    if (want === 'w780' || want === 'w1280' || want === 'original') return want;
-    var pixels = 0;
-    try {
-      pixels = (window.innerWidth || 0) * (window.devicePixelRatio || 1);
-    } catch (e) {
-      pixels = 0;
-    }
-
-    return pixels >= 1100 ? 'w1280' : 'w780';
-  }
-
-  function artFields() {
-    if (!movie) return [];
-    return [movie.backdrop_path, movie.poster_path, movie.img, movie.background_image,
-      movie.backdrop, movie.poster, movie.still_path, movie.cover, movie.background];
-  }
-
-  function pickArt(size) {
-    var list = artFields();
-    for (var i = 0; i < list.length; i++) {
-      var art = image(list[i], size);
-      if (art) return art;
-    }
-    try { return Lampa.Utils.cardImgBackground(movie) || ''; } catch (e) {}
-    return '';
-  }
-
-  function heroArt() {
-    return pickArt(artSize());
-  }
-
-  function fallbackArt() {
-    return pickArt('w300');
-  }
-
-  function bustArt(url) {
-    if (!url || !/^https?:/i.test(url)) return '';
-    if (url.indexOf('nova_art=') !== -1) return '';
-    return url + (url.indexOf('?') === -1 ? '?' : '&') + 'nova_art=1';
-  }
-
-  function artChain() {
-    var main = heroArt();
-    var spare = fallbackArt();
-    var list = [];
-    [main, bustArt(main), spare, bustArt(spare)].forEach(function (url) {
-      if (url && list.indexOf(url) === -1) list.push(url);
-    });
-    return list;
-  }
-
-  function heroArtDraw(hero) {
-    if (!hero) return;
-    var back = hero.find('.nova-hero__bg');
-    var node = hero.find('.nova-hero__bg img')[0];
-    if (!back.length || !node) return;
-
-    var chain = artChain();
-    if (!chain.length) return;
-    var at = 0;
-
-    node.onload = function () { back.addClass('nova-hero__bg--loaded'); };
-    node.onerror = function () {
-      back.removeClass('nova-hero__bg--loaded');
-      at++;
-      if (at >= chain.length) return;
-      node.src = chain[at];
-    };
-    node.src = chain[0];
-  }
-
-  function runtimeText(seconds) {
-    try { return Lampa.Utils.secondsToTime(seconds, true); } catch (e) { return ''; }
-  }
-
-  function pressMark() {
-    press_at = Date.now();
-  }
-
-  function pressNow() {
-    return press_at > 0 && Date.now() - press_at < 500;
-  }
-
-  var hand_at = 0;
-
-  function handMark() {
-    hand_at = Date.now();
-  }
-
-  function handNow() {
-    return hand_at > 0 && Date.now() - hand_at < 1200;
-  }
-
-  function handWatch() {
-    var names = ['touchmove', 'wheel', 'mousewheel'];
-    names.forEach(function (name) {
-      try {
-        window.addEventListener(name, handMark, { passive: true, capture: true });
-      } catch (e) {
-        try { window.addEventListener(name, handMark, true); } catch (err) {}
-      }
-    });
-  }
-
-  function lockFocus(key, span) {
-    ui_lock = key || '';
-    ui_lock_span = span || 8000;
-    ui_lock_time = ui_lock ? Date.now() : 0;
-    if (ui_lock) {
-      ui_focus = ui_lock;
-      lockWatch();
-    }
-  }
-
-  function lockWatch() {
-    if (lock_timer) return;
-    lock_timer = setInterval(function () {
-      if (!lockActive() || !inSkin()) return lockStopWatch();
-      if (pressNow()) return;
-      var wanted = seek(ui_lock);
-      if (!wanted || !wanted.length) return;
-      if (wanted.hasClass('focus')) return;
-      if (last && wanted[0] === last) return;
-      if (handNow()) return;
-      var here = ui.root.find('.focus');
-      if (here.length && here[0] !== wanted[0] &&
-          here.closest('.nova-drop').length > 0) return lockStopWatch(true);
-      if (here.length && !heroKey(here.attr('data-nova-focus') || '') &&
-          here.closest('.nova-toolbar,.nova-drop').length === 0) {
-        return lockStopWatch(true);
-      }
-      focusNode(wanted, true);
-    }, 120);
-  }
-
-  function lockStopWatch(release) {
-    clearInterval(lock_timer);
-    lock_timer = null;
-    if (release) lockRelease();
-  }
-
-  function heroKey(key) {
-    return key === 'hero' || key === 'hero-next';
-  }
-
-  function lockActive() {
-    if (!ui_lock) return false;
-    if (Date.now() - ui_lock_time > (ui_lock_span || 8000)) {
-      lockRelease();
-      return false;
-    }
-    return true;
-  }
-
-  function lockRelease() {
-    ui_lock = '';
-    ui_lock_time = 0;
-    clearInterval(lock_timer);
-    lock_timer = null;
-  }
-
-  function chipSeat(node) {
-    try {
-      return $(node).closest('.nova-toolbar,.nova-drop').length > 0;
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function bind(element, enter, long) {
-    element.on('hover:enter', function () {
-      try { enter(); } catch (e) {}
-    }).on('hover:focus', function (e) {
-      var key = $(e.target).attr('data-nova-focus') || '';
-      last = e.target;
-      scrollTo(e.target, chipSeat(e.target));
-      if (lockActive() && key !== ui_lock) {
-        var inDrop = false;
-        try { inDrop = $(e.target).closest('.nova-drop').length > 0; } catch (e0) { inDrop = false; }
-        if (inDrop) {
-          lockRelease();
-        } else {
-          var stolen = false;
-          if (!focusing && !pressNow() && ui_open) {
-            try { stolen = $(e.target).closest('.nova-toolbar').length > 0; } catch (e2) { stolen = false; }
-          }
-          if ((heroKey(key) && !pressNow()) || stolen) {
-            if (focusing) return;
-            var back = seek(ui_lock);
-            if (back && back.length && back[0] !== e.target) return focusNode(back);
+    function fetchCubReactions(net, card, cb) {
+        if (!isCubReactionsEnabled() || !card) {
+            cb([]);
             return;
-          }
-          lockRelease();
         }
-      }
-      ui_focus = key;
-    }).on('hover:hover', function (e) {
-      if (focusing) return;
-      handMark();
-      var hover_key = $(e.target).attr('data-nova-focus') || '';
-      last = e.target;
-      if (lockActive() && hover_key && hover_key !== ui_lock) lockRelease();
-      if (hover_key) ui_focus = hover_key;
-    });
-    if (long) {
-      element.on('hover:long', function () {
-        try { long(); } catch (e) {}
-      });
-    }
-    return element;
-  }
-
-  function dropStale() {
-    if (!host) return;
-    var mine = ui.root && ui.root[0];
-    $(host).find('.nova-lumio-root').each(function () {
-      if (this === mine) return;
-      try { $(this).remove(); } catch (e) {}
-    });
-  }
-
-  function uiFrame() {
-    if (!ui.root) {
-      ui.root = $('<div class="nova nova-lumio-root"></div>');
-      ui.hero_box = $('<div class="nova__hero"></div>');
-      ui.rows = $('<div class="nova__rows"></div>');
-      ui.list = $('<div class="nova__list"></div>');
-      ui.root.append(ui.hero_box).append(ui.rows).append(ui.list);
-    }
-    if (!ui.root.parent().length || !$.contains(host, ui.root[0])) {
-      dropStale();
-      $(host).prepend(ui.root);
-      rebind();
-    }
-    dropStale();
-    return ui.root;
-  }
-
-  function rebind() {
-    if (!ui.root) return;
-
-    var play = ui.root.find('[data-nova-focus="hero"]').first();
-    if (play.length) {
-      ui.play = play;
-      bindPlay(play.off('hover:enter hover:focus hover:long'));
-    }
-
-    var next = ui.root.find('[data-nova-focus="hero-next"]').first();
-    if (next.length) {
-      ui.next = next;
-      bindNext(next.off('hover:enter hover:focus hover:long'));
-    }
-
-    ui.rows.find('.nova-toolbar [data-nova-focus]').each(function () {
-      var box = $(this);
-      var key = box.attr('data-nova-focus');
-      var action = chip_actions[key];
-      box.off('hover:enter hover:focus hover:long');
-      bind(box, action ? action.enter : function () { uiToggle(key); },
-        action ? action.long : null);
-    });
-
-    ui.rows.find('.nova-drop').remove();
-  }
-
-  function switchStart(key) {
-    if (!movie) return;
-    gentleMark(1200);
-    pending = { id: movie.id, key: key || '', time: Date.now() };
-    lockFocus(key);
-    switchMark(true);
-    switchWatch();
-  }
-
-  function switchWatch() {
-    if (switch_observer || !window.MutationObserver) return;
-    var target;
-    try { target = document.body; } catch (e) { return; }
-    if (!target) return;
-    try {
-      switch_observer = new MutationObserver(function () {
-        if (!pendingLive()) return switchUnwatch();
-        reattach();
-      });
-      switch_observer.observe(target, { childList: true, subtree: true });
-    } catch (e) { switch_observer = null; }
-  }
-
-  function switchUnwatch() {
-    if (switch_observer) {
-      try { switch_observer.disconnect(); } catch (e) {}
-    }
-    switch_observer = null;
-  }
-
-  function switchMark(on) {
-    try {
-      var body = document.body;
-      if (!body) return;
-      var name = 'nova-lumio-switching';
-      var list = ' ' + (body.className || '') + ' ';
-      var has = list.indexOf(' ' + name + ' ') !== -1;
-      if (on && !has) body.className = (body.className ? body.className + ' ' : '') + name;
-      else if (!on && has) body.className = list.split(' ' + name + ' ').join(' ').replace(/^\s+|\s+$/g, '');
-    } catch (e) {}
-  }
-
-  var inplace = false;
-  var inplace_timer = null;
-  var swallow = false;
-  var real_replace = null;
-  var hop = { id: 0, tried: {} };
-  var hop_timer = null;
-  var probe_url = '';
-  var probe_timer = null;
-  var probe_busy = false;
-  var probe_nets = [];
-  var probe_done_for = 0;
-
-  var probe_queue = {};
-  var PROBE_TIMEOUT = 7000;
-  var PROBE_PARALLEL = 2;
-  var PROBE_LIMIT = 12;
-  var PROBE_BUDGET = 20000;
-  var PROBE_DELAY = 1500;
-
-  function componentNow() {
-    try {
-      var current = Lampa.Activity.active();
-      return (current && current.activity && current.activity.component) || null;
-    } catch (e) {
-      return null;
-    }
-  }
-
-  function reloadable(comp) {
-    if (!comp || comp.destroyed) return false;
-    if (typeof comp.createSource !== 'function') return false;
-    if (typeof comp.search !== 'function' && typeof comp.find !== 'function') return false;
-    return true;
-  }
-
-  function autoSwitchOn() {
-    return get('nova_lumio_auto_switch', true) !== false;
-  }
-
-  function lifeKnown() {
-    var list = groups.sort || [];
-    for (var i = 0; i < list.length; i++) {
-      if (list[i] && typeof list[i].ghost !== 'undefined') return true;
-    }
-    return false;
-  }
-
-  function sourceState(key) {
-    if (!movie) return '';
-    var list = probeCache(movie.id).list || {};
-    return list[key] ? list[key].s : '';
-  }
-
-  function sourceRank(item) {
-    var key = item.source || item.title;
-    var state = sourceState(key);
-    if (state === 'ok') return 0;
-    if (state === 'empty') return 3;
-    if (item.ghost) return 3;
-    if (lifeKnown()) return 0;
-    if (knownQuality(key)) return 1;
-    return 2;
-  }
-
-  function nextSource() {
-    var list = groups.sort || [];
-    if (list.length < 2) return null;
-
-    var curIdx = -1;
-    for (var c = 0; c < list.length; c++) {
-      if (list[c] && list[c].selected) {
-        curIdx = c;
-        break;
-      }
-    }
-
-    var primary = null;
-    var fallback = null;
-    for (var step = 1; step <= list.length; step++) {
-      var idx = (curIdx + step) % list.length;
-      var item = list[idx];
-      if (!item || item.selected) continue;
-      var key = item.source || item.title;
-      if (!key || hop.tried[key]) continue;
-      if (sourceState(key) === 'empty') continue;
-      if (!item.ghost) {
-        primary = item;
-        break;
-      }
-      if (!fallback) fallback = item;
-    }
-
-    return primary || fallback || null;
-  }
-
-  function hopReset() {
-    var id = movie ? movie.id : 0;
-    if (hop.id !== id) hop = { id: id, tried: {} };
-  }
-
-  function hopStop() {
-    clearInterval(hop_timer);
-    hop_timer = null;
-  }
-
-  function hostTimerStop(native) {
-    try {
-      native.node.find('.online-empty__button.cancel,.lumio-empty__button.cancel').trigger('hover:enter');
-    } catch (e) {}
-    try {
-      if (Lampa.Timer && typeof Lampa.Timer.remove === 'function') {
-        native.node.find('.timeout').text('');
-      }
-    } catch (e) {}
-  }
-
-  function probeOn() {
-    return get('nova_lumio_probe', false) === true;
-  }
-
-  function probeCovered() {
-    if (!movie) return false;
-    var list = groups.sort || [];
-    if (list.length < 2) return false;
-
-    var known = probeCache(movie.id).list || {};
-    var here = currentSourceKey();
-    var total = 0;
-    var seen = 0;
-
-    list.forEach(function (item) {
-      var key = item.source || item.title;
-      if (!key || key === here) return;
-      total++;
-      if (known[key]) seen++;
-    });
-    return total > 0 && seen === total;
-  }
-
-  function probeAuto() {
-    if (lifeKnown()) return 'external';
-    if (probeCovered()) return 'external';
-    return '';
-  }
-
-  function probeHook() {
-    var mode = '';
-    try {
-      if (typeof window.nova_lumio_probe_mode === 'function') mode = window.nova_lumio_probe_mode();
-    } catch (e) {
-      mode = '';
-    }
-    if (mode === 'external' || mode === 'disabled' || mode === 'legacy') return mode;
-    return '';
-  }
-
-  var probe_auto_memo = '';
-  var probe_auto_stamp = '';
-
-  function probeMode() {
-    var hook = probeHook();
-    if (hook) return hook;
-
-    var stamp = [
-      movie ? movie.id : '',
-      (groups.sort || []).length,
-      currentSourceKey(),
-      probe_saves
-    ].join('|');
-
-    if (probe_auto_stamp !== stamp) {
-      probe_auto_stamp = stamp;
-      probe_auto_memo = probeAuto();
-    }
-    return probe_auto_memo || 'legacy';
-  }
-
-  function probeAllowed() {
-    return probeMode() === 'legacy' && probeOn();
-  }
-
-  function probeShow() {
-    var mode = probeMode();
-    if (mode === 'disabled') return false;
-    if (mode === 'external' && probeHook() === 'external') return true;
-    return probeOn();
-  }
-
-  function probeUrlFor(key) {
-    if (!probe_url || !key) return '';
-    return probe_url.replace(/(\/lite\/)[^\/?&]+/, '$1' + encodeURIComponent(key));
-  }
-
-  function probeStop() {
-    probe_busy = false;
-    probe_queue = {};
-    clearTimeout(probe_timer);
-    probe_timer = null;
-    probe_nets.forEach(function (net) {
-      try { net.clear(); } catch (e) {}
-    });
-    probe_nets = [];
-    if (ui.rows) ui.rows.find('.nova-chip--checking').removeClass('nova-chip--checking');
-  }
-
-  function probeChip(key) {
-    if (!ui.rows) return null;
-    var found = ui.rows.find('[data-nova-src="' + key + '"]');
-    return found.length ? found : null;
-  }
-
-  function probeMark(key, state) {
-    delete probe_queue[key];
-    var chip = probeChip(key);
-    if (!chip) return;
-
-    chip.removeClass('nova-chip--checking nova-chip--empty');
-    chip.find('.nova-chip__dot').remove();
-
-    var value = knownQuality(key);
-    if (value) {
-      var badge = chip.find('.nova-chip__badge');
-      if (badge.length) badge.text(value);
-      else chip.prepend($('<span class="nova-chip__badge"></span>').text(value));
-    }
-
-    if (state === 'empty') chip.addClass('nova-chip--empty');
-    else if (state === 'ok') chip.append('<span class="nova-chip__dot"></span>');
-  }
-
-  function probeAnswer(key, answer) {
-    if (!probe_busy) return;
-    var body = typeof answer === 'string' ? answer : '';
-
-    if (!body) return probeMark(key, 'skip');
-    if (body.indexOf('"rch"') !== -1) return probeMark(key, 'skip');
-    if (body.indexOf('"accsdb"') !== -1 || body.indexOf('"blocked"') !== -1) {
-      return probeMark(key, 'skip');
-    }
-
-    var found = (body.match(/videos__item/g) || []).length ||
-      (body.match(/"method"\s*:\s*"(play|call|link)"/g) || []).length;
-
-    if (found) {
-      var best = '';
-      var marks = body.match(/(2160|1440|1080|720|576|480|360)\s*p/gi) || [];
-      marks.forEach(function (mark) {
-        var label = shortQuality(mark);
-        if ((QUALITY_RANK[label] || 0) > (QUALITY_RANK[best] || 0)) best = label;
-      });
-      if (/4k|uhd/i.test(body)) best = '4K';
-      if (best) rememberQuality(key, best);
-      if (movie) probeSave(movie.id, key, 'ok', found);
-      return probeMark(key, 'ok');
-    }
-
-    if (!/videos__|"method"|online-prestige|lumio-prestige|nexus|"data"/i.test(body)) return probeMark(key, 'skip');
-    if (movie) probeSave(movie.id, key, 'empty', 0);
-    probeMark(key, 'empty');
-  }
-
-  function probeRun() {
-    if (!probeAllowed() || !probe_url || !movie) return;
-    if (lifeKnown()) return;
-    var list = groups.sort || [];
-    if (list.length < 2) return;
-
-    probeStop();
-    probe_busy = true;
-    probe_queue = {};
-
-    var known = probeCache(movie.id).list || {};
-    var here = currentSourceKey();
-    var queue = [];
-
-    list.forEach(function (item) {
-      var key = item.source || item.title;
-      if (!key || key === here) return;
-      if (known[key]) return probeMark(key, known[key].s);
-      if (!probeUrlFor(key)) return;
-      queue.push({ item: item, key: key, rank: sourceRank(item) });
-    });
-
-    queue.sort(function (a, b) {
-      return a.rank - b.rank;
-    });
-    queue = queue.slice(0, PROBE_LIMIT);
-    if (!queue.length) {
-      probe_busy = false;
-      return;
-    }
-
-    queue.forEach(function (entry) {
-      probe_queue[entry.key] = true;
-      var chip = probeChip(entry.key);
-      if (chip) chip.addClass('nova-chip--checking');
-    });
-
-    var deadline = Date.now() + PROBE_BUDGET;
-    var index = 0;
-
-    var step = function () {
-      if (!probe_busy || index >= queue.length) return;
-      if (Date.now() > deadline) return probeStop();
-
-      var entry = queue[index++];
-      var net = null;
-      try { net = new Lampa.Reguest(); } catch (e) { net = null; }
-      if (!net) return probeStop();
-
-      probe_nets.push(net);
-      try { net.timeout(PROBE_TIMEOUT); } catch (e) {}
-
-      var done = function (answer) {
-        probeAnswer(entry.key, answer);
-        step();
-      };
-
-      try {
-        net['native'](probeUrlFor(entry.key), done, function () {
-          probeAnswer(entry.key, '');
-          step();
-        }, false, { dataType: 'text' });
-      } catch (e) {
-        probeAnswer(entry.key, '');
-        step();
-      }
-    };
-
-    for (var worker = 0; worker < PROBE_PARALLEL; worker++) step();
-  }
-
-  function probeSchedule() {
-    if (!probeAllowed() || !movie) return;
-    if (probe_done_for === movie.id) return;
-    clearTimeout(probe_timer);
-    probe_timer = setTimeout(function () {
-      probe_timer = null;
-      if (!inSkin() || !movie) return;
-      probe_done_for = movie.id;
-      probeRun();
-    }, PROBE_DELAY);
-  }
-
-  function keepAlive(run) {
-    var keep = null;
-    try {
-      if (ui.root && ui.root[0] && ui.root.parent().length) keep = ui.root;
-    } catch (e) {
-      keep = null;
-    }
-
-    try {
-      if (keep) keep.detach();
-    } catch (e) {}
-
-    try {
-      run();
-    } catch (e) {}
-
-    try {
-      if (keep && host && document.body.contains(host) && !$.contains(host, keep[0])) {
-        $(host).prepend(keep);
-      }
-    } catch (e) {}
-  }
-
-  function reloadInPlace(comp) {
-    var keep = null;
-    try {
-      if (ui.root && ui.root[0] && ui.root.parent().length) keep = ui.root;
-    } catch (e) {
-      keep = null;
-    }
-
-    try {
-      if (keep) keep.detach();
-      if (typeof comp.reset === 'function') comp.reset();
-    } catch (e) {}
-
-    try {
-      if (keep && host && document.body.contains(host)) $(host).prepend(keep);
-    } catch (e) {}
-
-    var chain = null;
-    try {
-      chain = comp.createSource();
-    } catch (e) {
-      chain = null;
-    }
-    if (!chain || typeof chain.then !== 'function') return false;
-
-    chain.then(function () {
-      try {
-        if (typeof comp.search === 'function') comp.search();
-        else comp.find();
-      } catch (e) {}
-    })['catch'](function (error) {
-      try {
-        if (typeof comp.noConnectToServer === 'function') comp.noConnectToServer(error);
-        else if (typeof comp.empty === 'function') comp.empty();
-      } catch (e) {}
-    });
-
-    return true;
-  }
-
-  function hookReplace() {
-    if (!Lampa.Activity || Lampa.Activity.nova_lumio_wrapped) return;
-    var real = Lampa.Activity.replace;
-    if (typeof real !== 'function') return;
-
-    real_replace = real;
-
-    Lampa.Activity.replace = function (params) {
-      var empty_call = !params || !Object.keys(params).length;
-      if (swallow && empty_call) return;
-      return real.apply(Lampa.Activity, arguments);
-    };
-
-    Lampa.Activity.nova_lumio_wrapped = true;
-  }
-
-  function patchHost(comp) {
-    if (!comp || comp.nova_lumio_host_hooked) return;
-    if (typeof comp.changeBalanser !== 'function') return;
-
-    comp.nova_lumio_host_hooked = true;
-
-    if (typeof comp.request === 'function') {
-      var request = comp.request;
-      comp.request = function (url) {
-        try { learnUrl(url); } catch (e) {}
-        return request.apply(comp, arguments);
-      };
-    }
-
-    var real = comp.changeBalanser;
-
-    comp.changeBalanser = function () {
-      inplaceStop();
-      return real.apply(comp, arguments);
-    };
-  }
-
-  function inplaceStart() {
-    inplace = true;
-    clearTimeout(inplace_timer);
-    inplace_timer = setTimeout(inplaceStop, 2000);
-  }
-
-  function inplaceStop() {
-    inplace = false;
-    clearTimeout(inplace_timer);
-    inplace_timer = null;
-  }
-
-  function hideHost() {
-    if (!host || !ui.root) return;
-    $(host).children().each(function () {
-      if (this === ui.root[0]) return;
-      $(this).addClass('nova-hidden');
-    });
-  }
-
-  function reattach() {
-    if (!pendingLive() || !ui.root) return false;
-
-    var found = scope();
-    if (!found) return false;
-    if (found.movie && pending.id !== found.movie.id) return false;
-    if (host === found.body[0] && $.contains(host, ui.root[0])) return false;
-
-    root = found.root;
-    host = found.body[0];
-    movie = found.movie;
-    patchHost(componentNow());
-    root.addClass('nova-lumio-scope nova-lumio-chips');
-
-    signature = '';
-    uiFrame();
-    hideHost();
-    loadingStop();
-    if (!ui.list.find('.nova-skeleton').length) listHold().empty().append(skeleton(4));
-    refreshCollection();
-
-    var keep = seek(ui_lock) || seek(ui_focus);
-    if (keep) focusNode(keep, true);
-    if (lockActive()) lockWatch();
-    attach();
-    return true;
-  }
-
-  function pendingLive() {
-    if (!pending) return false;
-    if (Date.now() - pending.time > 30000) {
-      switchDone();
-      return false;
-    }
-    return true;
-  }
-
-  function pendingMine() {
-    return pendingLive() && movie && pending.id === movie.id && !!ui.hero;
-  }
-
-  function switchDone() {
-    pending = null;
-    clearTimeout(leave_guard);
-    leave_guard = null;
-    switchMark(false);
-    switchUnwatch();
-    inplaceStop();
-  }
-
-  function leaveGuard() {
-    clearTimeout(leave_guard);
-    leave_guard = setTimeout(function () {
-      leave_guard = null;
-      if (!pendingLive() || inSkin()) return;
-      switchDone();
-      detach();
-    }, LEAVE_GRACE);
-  }
-
-  function listHold() {
-    gentleMark(1200);
-    try {
-      var high = ui.list && ui.list[0] ? ui.list[0].offsetHeight : 0;
-      if (high > 0) ui.list.css('min-height', high + 'px');
-    } catch (e) {}
-    return ui.list;
-  }
-
-  function listFree() {
-    gentle_until = 0;
-    try { if (ui.list) ui.list.css('min-height', ''); } catch (e) {}
-  }
-
-  function skeleton(count) {
-    var tiles = viewMode() === 'grid';
-    var box = $('<div class="nova-skeleton' + (tiles ? ' nova-skeleton--grid' : '') + '"></div>');
-    var total = tiles ? Math.max(count || 4, 8) : (count || 4);
-    for (var i = 0; i < total; i++) {
-      box.append('<div class="nova-skeleton__row"><div class="nova-skeleton__thumb"></div>' +
-        '<div class="nova-skeleton__body"><div class="nova-skeleton__line"></div>' +
-        '<div class="nova-skeleton__line nova-skeleton__line--short"></div></div></div>');
-    }
-    return box;
-  }
-
-  function episodeRuntime() {
-    var mins = 0;
-    try {
-      var list = (movie && movie.episode_run_time) || [];
-      mins = parseInt(list.length ? list[0] : 0, 10) || parseInt((movie && movie.runtime) || 0, 10) || 0;
-    } catch (e) {
-      mins = 0;
-    }
-    return mins;
-  }
-
-  function fallbackTime() {
-    var mins = episodeRuntime();
-    return mins ? runtimeText(mins * 60) : '';
-  }
-
-  function fallbackQuality(origin) {
-    var found = '';
-    try {
-      found = shortQuality(
-        origin.find('.online-prestige__info,.lumio-prestige__badge,.lumio-prestige__info,.online__quality,.online__info').text() + ' ' +
-        origin.find('.online-prestige__title,.lumio-prestige__title,.online__title').text()
-      );
-    } catch (e) {
-      found = '';
-    }
-    if (found) return found;
-    return knownQuality(currentSourceKey()) || splitSourceName(sourceTitle()).badge || '';
-  }
-
-  function soonCard(origin) {
-    var found = (origin.attr('style') || '').match(/opacity\s*:\s*([\d.]+)/);
-    if (!found) return false;
-    return (parseFloat(found[1]) || 1) < 0.9;
-  }
-
-  function synthTimeLine(percent) {
-    var safe = Math.min(100, Math.max(0, Math.round(percent)));
-    return $('<div class="time-line"><div style="width:' + safe + '%"></div></div>');
-  }
-
-  function readLumioCard(origin, index) {
-    var line = origin.find('.time-line').first();
-    var hash = line.attr('data-hash') || '';
-    var percent = 0;
-
-    if (hash) {
-      try { percent = Lampa.Timeline.view(hash).percent || 0; } catch (e) { percent = 0; }
-    }
-    if (!percent) {
-      var progBar = origin.find('.lumio-prestige__progress i').first();
-      var rawStyle = progBar.length ? (progBar.attr('style') || '') : (line.children('div').first().attr('style') || '');
-      var raw = rawStyle.match(/([\d.]+)%/);
-      if (raw) percent = parseFloat(raw[1]) || 0;
-    }
-    if (percent > 0 && !line.length) {
-      line = synthTimeLine(percent);
-    }
-
-    var isVoiceFolder = origin.find('.lumio-prestige__media--voice,.nexus-badge--voice').length > 0;
-    var isEpisode = origin.hasClass('nexus-episode-card') || origin.find('.lumio-prestige__media--episode').length > 0;
-    var isFolder = isVoiceFolder && !isEpisode;
-
-    var meta = [];
-    var voiceTxt = origin.find('.lumio-prestige__voice').text().trim();
-    var infoTxt = origin.find('.lumio-prestige__info').text().trim();
-    var audioTxt = origin.find('.lumio-prestige__audio').text().trim();
-    if (voiceTxt) meta.push(voiceTxt);
-    if (infoTxt && meta.indexOf(infoTxt) === -1) meta.push(infoTxt);
-    if (audioTxt && meta.indexOf(audioTxt) === -1) meta.push(audioTxt);
-
-    var epMark = origin.find('.lumio-prestige__episode-mark b').text().trim();
-    var epNum = digits(epMark);
-    var rawBadge = origin.find('.lumio-prestige__badge').text().trim();
-    var rawTime = origin.find('.lumio-prestige__time').text().trim();
-    var mediaEl = origin.find('.lumio-prestige__media').first();
-    var bgUrl = extractBgUrl(mediaEl);
-    var picImg = origin.find('.lumio-prestige__media img').first();
-    var viewed = origin.find('.nexus-progress--done,.online-prestige__viewed').length > 0 || percent >= SEEN_PERCENT;
-    var soon = soonCard(origin);
-
-    return {
-      origin: origin,
-      index: index,
-      folder: isFolder,
-      soon: soon,
-      percent: percent,
-      hash: hash,
-      line: line,
-      viewed: viewed,
-      num: epNum || index + 1,
-      numbered: epNum > 0,
-      title: origin.find('.lumio-prestige__title').text().trim(),
-      meta: meta,
-      time: soon ? rawBadge : (rawTime || (isFolder ? '' : fallbackTime())),
-      quality: soon ? '' : (isFolder ? '' : (shortQuality(rawBadge) || rawBadge || fallbackQuality(origin))),
-      picture: picImg,
-      pictureUrl: bgUrl
-    };
-  }
-
-  function readClassicOnlineCard(origin, index) {
-    var line = origin.find('.time-line').first();
-    var hash = line.attr('data-hash') || '';
-    var percent = 0;
-
-    if (hash) {
-      try { percent = Lampa.Timeline.view(hash).percent || 0; } catch (e) { percent = 0; }
-    }
-    if (!percent) {
-      var raw = (line.children('div').first().attr('style') || '').match(/([\d.]+)%/);
-      if (raw) percent = parseFloat(raw[1]) || 0;
-    }
-
-    var meta = [];
-    var infoTxt = origin.find('.online__info').text().trim();
-    if (infoTxt) meta.push(infoTxt);
-    var titleTxt = origin.find('.online__title').text().trim() || origin.text().trim();
-    var qualTxt = origin.find('.online__quality').text().trim();
-    var timeTxt = origin.find('.online__time').text().trim();
-    var soon = soonCard(origin);
-
-    return {
-      origin: origin,
-      index: index,
-      folder: false,
-      soon: soon,
-      percent: percent,
-      hash: hash,
-      line: line,
-      viewed: percent >= SEEN_PERCENT,
-      num: digits(titleTxt) || index + 1,
-      numbered: digits(titleTxt) > 0,
-      title: titleTxt,
-      meta: meta,
-      time: soon ? qualTxt : (timeTxt || fallbackTime()),
-      quality: soon ? '' : (qualTxt || fallbackQuality(origin)),
-      picture: origin.find('img').first(),
-      pictureUrl: ''
-    };
-  }
-
-  function readCard(node, index) {
-    var origin = $(node);
-    if (origin.hasClass('lumio-prestige')) {
-      return readLumioCard(origin, index);
-    }
-    if (!origin.hasClass('online-prestige--full') && !origin.hasClass('online-prestige--folder')) {
-      return readClassicOnlineCard(origin, index);
-    }
-
-    var line = origin.find('.time-line').first();
-    var hash = line.attr('data-hash') || '';
-    var percent = 0;
-
-    if (hash) {
-      try { percent = Lampa.Timeline.view(hash).percent || 0; } catch (e) { percent = 0; }
-    }
-    if (!percent) {
-      var raw = (line.children('div').first().attr('style') || '').match(/([\d.]+)%/);
-      if (raw) percent = parseFloat(raw[1]) || 0;
-    }
-
-    var meta = [];
-    origin.find('.online-prestige__info').children().each(function () {
-      var part = $(this);
-      if (part.hasClass('online-prestige-split')) return;
-      var value = part.text().trim();
-      if (value) meta.push(value);
-    });
-    if (!meta.length) {
-      var plain = origin.find('.online-prestige__info').text().trim();
-      if (plain) meta.push(plain);
-    }
-
-    var soon = soonCard(origin);
-
-    return {
-      origin: origin,
-      index: index,
-      folder: origin.hasClass('online-prestige--folder'),
-      soon: soon,
-      percent: percent,
-      hash: hash,
-      line: line,
-      viewed: origin.find('.online-prestige__viewed').length > 0,
-      num: digits(origin.find('.online-prestige__episode-number').text()) || index + 1,
-      numbered: origin.find('.online-prestige__episode-number').length > 0,
-      title: origin.find('.online-prestige__title').text().trim(),
-      meta: meta,
-      time: soon
-        ? origin.find('.online-prestige__quality').text().trim()
-        : (origin.find('.online-prestige__time').text().trim() ||
-          (origin.hasClass('online-prestige--folder') ? '' : fallbackTime())),
-      quality: soon ? '' : (origin.find('.online-prestige__quality').text().trim() ||
-        (origin.hasClass('online-prestige--folder') ? '' : fallbackQuality(origin))),
-      picture: origin.find('.online-prestige__img img, .online-prestige__folder img').first(),
-      pictureUrl: ''
-    };
-  }
-
-  function collect() {
-    var list = [];
-    var sel = cardSelector();
-    $(host).find(sel).each(function () {
-      var el = $(this);
-      if (el.closest('.nova-lumio-root').length) return;
-      if (el.hasClass('torrent-item')) return;
-      list.push(readCard(this, list.length));
-    });
-    return list;
-  }
-
-  function percentOf(item) {
-    if (!item) return 0;
-    var value = parseFloat(item.percent);
-    return isNaN(value) || value < 0 ? 0 : value;
-  }
-
-  function isSeen(item) {
-    if (!item) return false;
-    if (item.viewed) return true;
-    return percentOf(item) >= SEEN_PERCENT;
-  }
-
-  function isStarted(item) {
-    var value = percentOf(item);
-    return value > 0 && value < SEEN_PERCENT;
-  }
-
-  function seasonText(season) {
-    var line = text('nova_season_progress', 'nova_skin_season_progress')
-      .replace('{seen}', season.seen).replace('{total}', season.total);
-    if (season.seen < season.total) {
-      line += ' \u00b7 ' + text('nova_season_left', 'nova_skin_season_left')
-        .replace('{left}', season.total - season.seen);
-    }
-    if (season.planned > season.total) {
-      line += ' \u00b7 ' + text('nova_season_planned', 'nova_skin_season_planned')
-        .replace('{planned}', season.planned);
-    }
-    return line;
-  }
-
-  function seasonSeen(list) {
-    var seen = 0;
-    var total = 0;
-    var planned = 0;
-    list.forEach(function (item) {
-      planned++;
-      if (item.soon) return;
-      total++;
-      if (isSeen(item)) seen++;
-    });
-    return { seen: seen, total: total, planned: planned };
-  }
-
-  function pickResume(full) {
-    var i;
-    if (!full || !full.length) return null;
-
-    var list = full.filter(function (item) {
-      return !item.soon;
-    });
-    if (!list.length) return null;
-
-    if (!serial) {
-      for (i = 0; i < list.length; i++) {
-        if (isSeen(list[i])) continue;
-        if (list[i].percent > 0 && list[i].percent < SEEN_PERCENT) return list[i];
-      }
-      return list[0];
-    }
-
-    for (i = 0; i < list.length; i++) {
-      if (isStarted(list[i])) return list[i];
-    }
-    for (i = 0; i < list.length; i++) {
-      if (!isSeen(list[i])) return list[i];
-    }
-    return list[list.length - 1];
-  }
-
-  function freshItem() {
-    for (var i = 0; i < items.length; i++) {
-      if (!items[i].soon && !isSeen(items[i])) return items[i];
-    }
-    return null;
-  }
-
-  function nextItem(target) {
-    if (!target) return null;
-    var next = items[target.index + 1] || null;
-    if (next && next.soon) return null;
-    return next;
-  }
-
-  function play(item) {
-    if (!item) return;
-    try { item.origin.trigger('hover:enter'); } catch (e) {}
-  }
-
-  function resolveLumioHash(item) {
-    if (!item) return '';
-    if (item.hash) return item.hash;
-    try {
-      if (!Lampa.Utils || typeof Lampa.Utils.hash !== 'function' || !movie) return '';
-      var baseName = movie.original_title || movie.original_name || movie.title || movie.name || movie.id || '';
-      if (!baseName) return '';
-      if (serial) {
-        var seasonNum = digits(seasonTitle()) || 1;
-        var epNum = item.num || 1;
-        return Lampa.Utils.hash([seasonNum, seasonNum > 10 ? ':' : '', epNum, baseName].join(''));
-      }
-      return Lampa.Utils.hash(baseName);
-    } catch (e) {
-      return '';
-    }
-  }
-
-  function setLumioItemMark(item, markViewed, resetTimeOnly) {
-    if (!item) return;
-    var hash = resolveLumioHash(item);
-    if (hash) item.hash = hash;
-
-    var nextPercent = markViewed ? 100 : 0;
-    item.viewed = !!markViewed;
-    item.percent = nextPercent;
-
-    if (hash && Lampa.Timeline && typeof Lampa.Timeline.update === 'function') {
-      try {
-        var cur = (typeof Lampa.Timeline.view === 'function' ? Lampa.Timeline.view(hash) : null) || {};
-        Lampa.Timeline.update({
-          hash: hash,
-          percent: nextPercent,
-          time: markViewed ? (cur.duration || cur.time || 0) : 0,
-          duration: cur.duration || 0
+        var cardId = card.is_kinocheck ? card.tmdb_id : card.id;
+        if (!cardId) {
+            cb([]);
+            return;
+        }
+        var mediaType = isCardTv(card) ? 'tv' : 'movie';
+        var key = mediaType + '_' + cardId;
+        if (Object.prototype.hasOwnProperty.call(reaction_cache, key)) {
+            cb(reaction_cache[key]);
+            return;
+        }
+        var req = net || new Lampa.Reguest();
+        var url = getCubBaseUrl() + '/api/reactions/get/' + key;
+        req.silent(url, function (json) {
+            var parsed = json && json.result ? formatCubReactions(json.result) : [];
+            lruSet(reaction_cache, reaction_cache_keys, REACTION_CACHE_LIMIT, key, parsed);
+            cb(parsed);
+        }, function () {
+            lruSet(reaction_cache, reaction_cache_keys, REACTION_CACHE_LIMIT, key, []);
+            cb([]);
+        }, false, {
+            timeout: 5000
         });
-      } catch (e) {}
     }
 
-    if (item.origin && item.origin.length) {
-      try {
-        var prog = item.origin.find('.lumio-prestige__progress').first();
-        var bar = prog.find('i').first();
-        if (markViewed) {
-          prog.addClass('nexus-progress--visible nexus-progress--done');
-          if (bar.length) bar.attr('style', 'width:100%');
-        } else {
-          prog.removeClass('nexus-progress--done nexus-progress--visible');
-          if (bar.length) bar.attr('style', 'width:0%');
+    function lruSet(map, keys, limit, key, value) {
+        if (!Object.prototype.hasOwnProperty.call(map, key)) {
+            keys.push(key);
+            if (keys.length > limit) {
+                var oldest = keys.shift();
+                delete map[oldest];
+            }
         }
-      } catch (e) {}
+        map[key] = value;
     }
 
-    item.line = markViewed ? synthTimeLine(100) : $('<div class="time-line"><div style="width:0%"></div></div>');
-  }
-
-  function launchLumioWithIntercept(item, mode) {
-    if (!item || !item.origin || !item.origin.length) return;
-    if (!window.Lampa || !Lampa.Player || typeof Lampa.Player.play !== 'function') {
-      if (mode !== 'copy_url') play(item);
-      return;
+    function getCacheStats() {
+        return {
+            videos: video_cache_keys.length,
+            titles: title_cache_keys.length,
+            watched: getWatchedList().length
+        };
     }
 
-    var origPlay = Lampa.Player.play;
-    var origPlaylist = Lampa.Player.playlist;
-    var done = false;
-    var timerId = null;
-
-    function restorePlayer() {
-      if (done) return;
-      done = true;
-      clearTimeout(timerId);
-      if (Lampa.Player.play === interceptPlay) Lampa.Player.play = origPlay;
-      if (origPlaylist && Lampa.Player.playlist === interceptPlaylist) Lampa.Player.playlist = origPlaylist;
+    function clearAllCaches(clearWatched) {
+        for (var k in inflight_videos) {
+            if (Object.prototype.hasOwnProperty.call(inflight_videos, k) && inflight_videos[k].timer) {
+                clearTimeout(inflight_videos[k].timer);
+            }
+        }
+        video_cache = {};
+        video_cache_keys = [];
+        title_cache = {};
+        title_cache_keys = [];
+        reaction_cache = {};
+        reaction_cache_keys = [];
+        inflight_videos = {};
+        shelf_cache = {};
+        if (clearWatched) storageSet('ft_watched_ids', []);
     }
 
-    function interceptPlaylist() {
-      if (mode === 'copy_url') return;
-      return origPlaylist.apply(Lampa.Player, arguments);
+    function getWatchedList() {
+        var arr = storageGet('ft_watched_ids', []);
+        return Object.prototype.toString.call(arr) === '[object Array]' ? arr : [];
     }
 
-    function interceptPlay(playData) {
-      restorePlayer();
-      if (mode === 'copy_url') {
-        var link = playData && playData.url ? String(playData.url) : '';
-        if (link && Lampa.Utils && typeof Lampa.Utils.copyTextToClipboard === 'function') {
-          try {
-            Lampa.Utils.copyTextToClipboard(link, function () {
-              if (Lampa.Noty) Lampa.Noty.show(text('copy_secuses', 'nova_skin_copied'));
+    function getCardUid(card) {
+        if (!card || !card.id) return '';
+        if (card.is_kinocheck) return 'kc:' + card.id;
+        return (isCardTv(card) ? 'tv:' : 'movie:') + card.id;
+    }
+
+    function getDedupKey(card) {
+        if (!card || !card.id) return '';
+        if (card.is_kinocheck) {
+            if (card.tmdb_id) {
+                return (card.media_type === 'tv' ? 'tv:' : 'movie:') + card.tmdb_id;
+            }
+            return 'kc:' + card.id;
+        }
+        return (isCardTv(card) ? 'tv:' : 'movie:') + card.id;
+    }
+
+    function isWatched(cardOrId) {
+        if (!cardOrId) return false;
+        var list = getWatchedList();
+        if (typeof cardOrId === 'object') {
+            var uid = getCardUid(cardOrId);
+            if (uid && list.indexOf(uid) !== -1) return true;
+            if (!cardOrId.is_kinocheck && cardOrId.id && list.indexOf(String(cardOrId.id)) !== -1) return true;
+            if (cardOrId.is_kinocheck && cardOrId.tmdb_id) {
+                var tmdbUid = (cardOrId.media_type === 'tv' ? 'tv:' : 'movie:') + cardOrId.tmdb_id;
+                if (list.indexOf(tmdbUid) !== -1) return true;
+            }
+            return false;
+        }
+        return list.indexOf(String(cardOrId)) !== -1;
+    }
+
+    function markWatched(cardOrId) {
+        if (!cardOrId) return;
+        var sid = typeof cardOrId === 'object' ? getCardUid(cardOrId) : String(cardOrId);
+        if (!sid) return;
+        var list = getWatchedList().slice(0);
+        var idx = list.indexOf(sid);
+        if (idx !== -1) list.splice(idx, 1);
+        list.push(sid);
+        if (list.length > WATCHED_LIMIT) list = list.slice(list.length - WATCHED_LIMIT);
+        storageSet('ft_watched_ids', list);
+    }
+
+    function unmarkWatched(cardOrId) {
+        if (!cardOrId) return;
+        var list = getWatchedList().slice(0);
+        var targets = [];
+        if (typeof cardOrId === 'object') {
+            var uid = getCardUid(cardOrId);
+            if (uid) targets.push(uid);
+            if (!cardOrId.is_kinocheck && cardOrId.id) targets.push(String(cardOrId.id));
+            if (cardOrId.is_kinocheck && cardOrId.tmdb_id) {
+                targets.push((cardOrId.media_type === 'tv' ? 'tv:' : 'movie:') + cardOrId.tmdb_id);
+            }
+        } else {
+            targets.push(String(cardOrId));
+        }
+        var changed = false;
+        for (var i = 0; i < targets.length; i++) {
+            var idx = list.indexOf(targets[i]);
+            if (idx !== -1) {
+                list.splice(idx, 1);
+                changed = true;
+            }
+        }
+        if (changed) storageSet('ft_watched_ids', list);
+    }
+
+    function processShelves(shelves) {
+        var dedup = isDedupEnabled();
+        var hideWatched = isHideWatchedEnabled();
+        var globalSeen = {};
+        var out = [];
+
+        for (var i = 0; i < shelves.length; i++) {
+            var shelf = shelves[i];
+            if (!shelf || !shelf.results) continue;
+            var filtered = [];
+            for (var j = 0; j < shelf.results.length; j++) {
+                var el = shelf.results[j];
+                if (!el || !el.id) continue;
+                if (hideWatched && isWatched(el)) continue;
+                if (dedup) {
+                    var dk = getDedupKey(el);
+                    if (dk && globalSeen[dk]) continue;
+                    if (dk) globalSeen[dk] = true;
+                }
+                filtered.push(el);
+            }
+            var finalResults = filtered.length >= 3 ? filtered : shelf.results;
+            out.push({
+                title: shelf.title,
+                type: shelf.type,
+                url: shelf.url,
+                page: shelf.page,
+                total_pages: shelf.total_pages,
+                results: finalResults
             });
-          } catch (e) {}
-        } else if (Lampa.Noty) {
-          Lampa.Noty.show(text('copy_error', 'nova_skin_unknown'));
         }
-        return;
-      }
+        return out;
+    }
 
-      if (mode === 'android' || mode === 'inner' || mode === 'webos' || mode === 'tizen' || mode === 'ios' || mode === 'nw') {
-        var prevPlayer = null;
-        var hasStorage = Lampa.Storage && typeof Lampa.Storage.field === 'function';
-        if (hasStorage) {
-          try { prevPlayer = Lampa.Storage.get('player', ''); } catch (e) {}
-          try { Lampa.Storage.set('player', mode, true); } catch (e) {
-            try { Lampa.Storage.set('player', mode); } catch (err) {}
-          }
+    function getShelfDefs() {
+        var defs = [];
+
+        function addDef(titleKey, name, url, customTitle) {
+            defs.push({ titleKey: titleKey, name: name, url: url, customTitle: customTitle || '' });
         }
-        var res;
-        try {
-          res = origPlay.apply(Lampa.Player, arguments);
-        } finally {
-          if (hasStorage) {
-            setTimeout(function () {
-              try {
-                if (prevPlayer) Lampa.Storage.set('player', prevPlayer, true);
-              } catch (e) {}
-            }, 400);
-          }
+
+        addDef('ft_trending', 'trending', 'tmdb/trending');
+
+        var favGenre = getFavGenre();
+        if (favGenre !== 'none') {
+            var gKey = getGenreLangKey(favGenre);
+            if (gKey) addDef(gKey, 'fav_genre', 'tmdb/genre/' + favGenre);
         }
-        return res;
-      }
 
-      return origPlay.apply(Lampa.Player, arguments);
-    }
-
-    Lampa.Player.play = interceptPlay;
-    if (mode === 'copy_url' && typeof origPlaylist === 'function') {
-      Lampa.Player.playlist = interceptPlaylist;
-    }
-    timerId = setTimeout(restorePlayer, 10000);
-    play(item);
-  }
-
-  function detectExternalPlayerOption() {
-    try {
-      if (Lampa.Platform && typeof Lampa.Platform.is === 'function') {
-        if (Lampa.Platform.is('android')) return { title: 'Запустить плеер - Android', mode: 'android' };
-        if (Lampa.Platform.is('webos')) return { title: 'Запустить плеер - WebOS', mode: 'webos' };
-        if (Lampa.Platform.is('tizen')) return { title: 'Запустить плеер - Tizen', mode: 'tizen' };
-        if (Lampa.Platform.is('apple_tv') || Lampa.Platform.is('ios')) return { title: 'Запустить плеер - Apple', mode: 'ios' };
-        if (Lampa.Platform.is('nw') || Lampa.Platform.is('electron')) return { title: 'Запустить плеер - Системный', mode: 'nw' };
-      }
-    } catch (e) {}
-    return null;
-  }
-
-  function openLumioCardMenu(item) {
-    if (!item) return;
-    var activeCtrl;
-    try { activeCtrl = Lampa.Controller.enabled().name; } catch (e) { activeCtrl = 'content'; }
-
-    var menu = [];
-    var extPlayer = detectExternalPlayerOption();
-    if (extPlayer) {
-      menu.push({
-        title: extPlayer.title,
-        action: 'player_ext',
-        playerMode: extPlayer.mode
-      });
-    }
-    menu.push({
-      title: 'Запустить плеер - Lampa',
-      action: 'player_lampa'
-    });
-
-    menu.push({
-      title: text('player_video', 'nova_skin_video_sep'),
-      separator: true
-    });
-
-    menu.push({
-      title: text('time_mark', 'nova_skin_mark'),
-      action: 'mark'
-    });
-    menu.push({
-      title: text('time_unmark', 'nova_skin_unmark'),
-      action: 'unmark'
-    });
-    menu.push({
-      title: text('time_reset', 'nova_skin_reset_time'),
-      action: 'reset_time'
-    });
-    menu.push({
-      title: text('copy_link', 'nova_skin_copy_link'),
-      action: 'copy_url'
-    });
-
-    menu.push({
-      title: text('more', 'nova_skin_more_sep'),
-      separator: true
-    });
-
-    menu.push({
-      title: text('time_clear_marks', 'nova_skin_clear_marks'),
-      action: 'clear_marks'
-    });
-    menu.push({
-      title: text('time_clear_all', 'nova_skin_clear_times'),
-      action: 'clear_times'
-    });
-
-    var restore = function () {
-      try { Lampa.Controller.toggle(activeCtrl || 'content'); } catch (e) {}
-      if (item.card && item.card.length) {
-        try { focusNode(item.card, true); } catch (e) {}
-      }
-    };
-
-    try {
-      Lampa.Select.show({
-        title: text('title_action', 'nova_skin_action'),
-        items: menu,
-        onBack: restore,
-        onSelect: function (picked) {
-          restore();
-          if (!picked) return;
-          if (picked.action === 'player_ext') {
-            launchLumioWithIntercept(item, picked.playerMode);
-          } else if (picked.action === 'player_lampa') {
-            launchLumioWithIntercept(item, 'inner');
-          } else if (picked.action === 'mark') {
-            setLumioItemMark(item, true, false);
-            refreshMarks();
-          } else if (picked.action === 'unmark' || picked.action === 'reset_time') {
-            setLumioItemMark(item, false, picked.action === 'reset_time');
-            refreshMarks();
-          } else if (picked.action === 'copy_url') {
-            launchLumioWithIntercept(item, 'copy_url');
-          } else if (picked.action === 'clear_marks' || picked.action === 'clear_times') {
-            var list = items || [];
-            for (var i = 0; i < list.length; i++) {
-              setLumioItemMark(list[i], false, picked.action === 'clear_times');
-            }
-            refreshMarks();
-          }
+        addDef('ft_anticipated', 'anticipated', 'tmdb/upcoming');
+        if (isShowFuture()) {
+            addDef('ft_future', 'future', 'tmdb/future');
         }
-      });
-    } catch (e) {}
-  }
-
-  function longPress(item) {
-    if (!item) return;
-    if (item.origin && item.origin.hasClass('lumio-prestige')) {
-      return openLumioCardMenu(item);
-    }
-    try { item.origin.trigger('hover:long'); } catch (e) {}
-  }
-
-  function ownArt(item) {
-    if (!item) return '';
-    if (item.pictureUrl) return item.pictureUrl;
-    if (!item.picture || !item.picture.length) return '';
-    var node = item.picture[0];
-    var src = '';
-    try { src = node.getAttribute('src') || ''; } catch (e) { src = ''; }
-    return src === 'undefined' ? '' : src;
-  }
-
-  function paintThumb(thumb, art, fallback) {
-    if (!thumb || !thumb.length) return;
-    var img = thumb.find('img')[0];
-    if (!art || !img) return;
-    if (fallback) thumb.addClass('nova-card__thumb--fallback');
-    else thumb.removeClass('nova-card__thumb--fallback');
-    img.onload = function () { thumb.addClass('nova-card__thumb--loaded'); };
-    img.onerror = function () { thumb.removeClass('nova-card__thumb--fallback'); };
-    img.src = art;
-    if (img.complete) thumb.addClass('nova-card__thumb--loaded');
-  }
-
-  var card_watchers = [];
-
-  function registerCardWatcher(stopFn) {
-    if (typeof stopFn === 'function') card_watchers.push(stopFn);
-  }
-
-  function stopCardWatchers() {
-    for (var i = 0; i < card_watchers.length; i++) {
-      try { card_watchers[i](); } catch (e) {}
-    }
-    card_watchers = [];
-  }
-
-  function cardWatchersCount() {
-    return card_watchers.length;
-  }
-
-  function watchThumb(item, thumb) {
-    if (!item || !thumb || !thumb.length) return;
-    var imgNode = (item.picture && item.picture.length) ? item.picture[0] : null;
-    var mediaEl = (item.origin && item.origin.length) ? item.origin.find('.lumio-prestige__media').first() : null;
-    var mediaNode = (mediaEl && mediaEl.length) ? mediaEl[0] : null;
-    if (!imgNode && !mediaNode) return;
-
-    var done = false;
-    var observer = null;
-    var timer = null;
-    var tries = 0;
-
-    function stop() {
-      if (done) return;
-      done = true;
-      if (observer) {
-        try { observer.disconnect(); } catch (e) {}
-        observer = null;
-      }
-      if (timer) {
-        clearInterval(timer);
-        timer = null;
-      }
-    }
-
-    function take() {
-      if (done) return true;
-      var src = '';
-      if (imgNode) {
-        try { src = imgNode.getAttribute('src') || ''; } catch (e) { src = ''; }
-      }
-      if ((!src || src === 'undefined') && mediaEl && mediaEl.length) {
-        src = extractBgUrl(mediaEl);
-      }
-      if (!src || src === 'undefined') return false;
-      stop();
-      item.pictureUrl = src;
-      paintThumb(thumb, src, false);
-      return true;
-    }
-
-    if (take()) return;
-
-    try {
-      if (window.MutationObserver) {
-        observer = new MutationObserver(function () { take(); });
-        if (imgNode) observer.observe(imgNode, { attributes: true, attributeFilter: ['src'] });
-        if (mediaNode) observer.observe(mediaNode, { attributes: true, attributeFilter: ['style'] });
-      }
-    } catch (e) {
-      observer = null;
-    }
-
-    var stepMs = observer ? 250 : (liteMode() ? 200 : 80);
-    var maxTries = observer ? 24 : (liteMode() ? 30 : 75);
-    timer = setInterval(function () {
-      tries++;
-      if (take()) return;
-      if (tries >= maxTries) stop();
-    }, stepMs);
-    registerCardWatcher(stop);
-  }
-
-  function watchNumber(item, slot) {
-    if (!item || item.numbered || !item.origin || !slot || !slot.length) return;
-    var done = false;
-    var timer = null;
-    var tries = 0;
-
-    function stop() {
-      if (done) return;
-      done = true;
-      if (timer) {
-        clearInterval(timer);
-        timer = null;
-      }
-    }
-
-    function take() {
-      if (done) return true;
-      var value = 0;
-      try {
-        value = digits(item.origin.find('.online-prestige__episode-number,.lumio-prestige__episode-mark b').first().text());
-      } catch (e) { value = 0; }
-      if (!value) return false;
-      stop();
-      item.num = value;
-      item.numbered = true;
-      slot.text(episodeNumber(value));
-      return true;
-    }
-
-    if (take()) return;
-
-    var stepMs = liteMode() ? 200 : 100;
-    var maxTries = liteMode() ? 30 : 60;
-    timer = setInterval(function () {
-      tries++;
-      if (take()) return;
-      if (tries >= maxTries) stop();
-    }, stepMs);
-    registerCardWatcher(stop);
-  }
-
-  function metaFlat(value) {
-    return String(value == null ? '' : value)
-      .replace(/\s+/g, ' ')
-      .replace(/[\s.,;:\u00b7\u25cf|-]+$/, '')
-      .trim()
-      .toLowerCase();
-  }
-
-  function metaTrim(list, head) {
-    var mark = metaFlat(head);
-    var seen = {};
-    var out = [];
-    (list || []).forEach(function (part) {
-      var flat = metaFlat(part);
-      if (!flat) return;
-      if (mark && flat === mark) return;
-      if (seen[flat]) return;
-      seen[flat] = true;
-      out.push(part);
-    });
-    return out;
-  }
-
-  function buildCard(item, compact, grid) {
-    var card = $('<div class="nova-card selector">' +
-      '<div class="nova-card__thumb"><img alt=""><div class="nova-card__num"><span></span></div><div class="nova-card__line"></div></div>' +
-      '<div class="nova-card__body"><div class="nova-card__title"></div><div class="nova-card__meta"></div></div>' +
-      '<div class="nova-card__side"><div class="nova-card__quality"></div><div class="nova-card__time"></div></div>' +
-      '</div>');
-
-    card.attr('data-nova-focus', 'item:' + item.index);
-    if (!serial) card.addClass('nova-card--file');
-
-    var thumb = card.find('.nova-card__thumb');
-    var body = card.find('.nova-card__body');
-
-    var head = item.title || movie.title || movie.name || '';
-    card.find('.nova-card__title').text(head);
-
-    var meta = metaTrim(item.meta, head);
-    if (item.percent > 0 && item.percent < SEEN_PERCENT && item.time) {
-      var left = Math.round((100 - item.percent) / 100 * digitsTime(item.time));
-      if (left > 0) meta.push(text('nova_left', 'nova_skin_left') + ' ' + runtimeText(left));
-    }
-    card.find('.nova-card__meta').html(meta.map(function (part) {
-      return '<span>' + esc(part) + '</span>';
-    }).join('<span class="nova-dot">\u25cf</span>'));
-
-    if (serial && !item.folder) {
-      var slot = card.find('.nova-card__num > span');
-      slot.text(episodeNumber(item.num));
-      if (!item.numbered) watchNumber(item, slot);
-    } else card.find('.nova-card__num').remove();
-
-    var badge = shortQuality(item.quality);
-    if (badge) card.find('.nova-card__quality').addClass('nova-badge').text(badge);
-    else card.find('.nova-card__quality').remove();
-    card.find('.nova-card__time').text(item.time || '');
-
-    var line = card.find('.nova-card__line');
-    if (item.line.length) {
-      line.append(item.line.clone());
-      if (!grid) line.addClass('nova-card__line--body').appendTo(body);
-    } else line.remove();
-
-    if (item.folder) {
-      card.addClass('nova-card--nav');
-      if ((item.picture && item.picture.length) || item.pictureUrl) {
-        thumb.addClass('nova-card__thumb--poster');
-        thumb.find('.nova-card__num').remove();
-        thumb.find('.nova-card__line').remove();
-        paintThumb(thumb, ownArt(item), false);
-        watchThumb(item, thumb);
-      } else {
-        card.addClass('nova-card--slim');
-        thumb.remove();
-      }
-      card.find('.nova-card__side').remove();
-      card.find('.nova-card__line').remove();
-      card.append('<div class="nova-card__go">' + ICON.chevron + '</div>');
-    } else {
-      var art = ownArt(item);
-      var isFallback = false;
-      if (!art) {
-        art = fallbackArt();
-        isFallback = !!art;
-      }
-      paintThumb(thumb, art, isFallback);
-      if (!art || isFallback) watchThumb(item, thumb);
-      if (item.viewed || isSeen(item)) {
-        if (grid) thumb.append('<div class="nova-card__viewed">' + ICON.eye + '</div>');
-        else card.find('.nova-card__side').append('<div class="nova-card__eye">' + ICON.eye + '</div>');
-      }
-    }
-
-    if (item.soon) {
-      card.addClass('nova-card--soon').removeClass('selector');
-      card.find('.nova-card__line').remove();
-    } else {
-      card.attr('data-nova-focus', 'item:' + item.index);
-      var canLong = !item.folder || (item.origin && item.origin.hasClass('lumio-prestige'));
-      bind(card, function () { play(item); }, canLong ? function () { longPress(item); } : null);
-      if (canLong) {
-        card.on('contextmenu', function (e) {
-          try { e.preventDefault(); } catch (err) {}
-          longPress(item);
-        });
-      }
-    }
-
-    item.card = card;
-    return card;
-  }
-
-  function digitsTime(value) {
-    var parts = String(value || '').split(':');
-    if (parts.length === 3) {
-      return (parseInt(parts[0], 10) || 0) * 3600 + (parseInt(parts[1], 10) || 0) * 60 + (parseInt(parts[2], 10) || 0);
-    }
-    if (parts.length === 2) {
-      return (parseInt(parts[0], 10) || 0) * 3600 + (parseInt(parts[1], 10) || 0) * 60;
-    }
-    return (parseInt(parts[0], 10) || 0) * 60;
-  }
-
-  function bindPlay(node) {
-    return bind(node, function () {
-      play(pickResume(items));
-    }, function () {
-      playMenu();
-    });
-  }
-
-  function bindNext(node) {
-    return bind(node, function () {
-      play(nextItem(pickResume(items)));
-    });
-  }
-
-  function playButton() {
-    if (!ui.play || !ui.play.length) {
-      ui.play = $('<div class="nova-btn nova-btn--main selector" data-nova-focus="hero">' +
-        ICON.play + '<span class="nova-btn__label"></span></div>');
-      bindPlay(ui.play);
-    }
-    return ui.play;
-  }
-
-  function nextButton() {
-    if (!ui.next || !ui.next.length) {
-      ui.next = $('<div class="nova-btn nova-btn--ghost selector" data-nova-focus="hero-next">' +
-        '<span class="nova-btn__label"></span></div>');
-      bindNext(ui.next);
-    }
-    return ui.next;
-  }
-
-  function episodeSuffix(item) {
-    if (!item || !serial || !item.numbered) return '';
-    return ' \u00b7 ' + text('torrent_serial_episode', 'nova_skin_episode') + ' ' + item.num;
-  }
-
-  function playMenu() {
-    var target = pickResume(items);
-    if (!target) return;
-
-    var active;
-    try { active = Lampa.Controller.enabled().name; } catch (e) { active = 'content'; }
-
-    var started = target.percent > 0 && target.percent < SEEN_PERCENT;
-    var menu = [{
-      title: (started ? text('nova_continue', 'nova_skin_continue') : text('nova_watch', 'nova_skin_watch')) + episodeSuffix(target),
-      item: target
-    }];
-
-    if (started) {
-      menu.push({
-        title: text('nova_from_start', 'nova_skin_from_start') + episodeSuffix(target),
-        item: target
-      });
-    }
-
-    var next = serial ? nextItem(target) : null;
-    if (next) {
-      menu.push({
-        title: text('nova_next_episode', 'nova_skin_next_episode') + episodeSuffix(next),
-        item: next
-      });
-    }
-
-    var fresh = serial ? freshItem() : null;
-    if (fresh && fresh !== target && fresh !== next) {
-      menu.push({
-        title: text('nova_first_new', 'nova_skin_first_new') + episodeSuffix(fresh),
-        item: fresh
-      });
-    }
-
-    if (items.length > JUMP_FROM) {
-      menu.push({
-        title: serial
-          ? text('nova_jump_pick', 'nova_skin_jump_pick')
-          : text('nova_files_pick', 'nova_skin_files_pick'),
-        jump: true
-      });
-    }
-
-    try {
-      Lampa.Select.show({
-        title: text('title_action', 'nova_skin_action'),
-        items: menu,
-        onBack: function () {
-          try { Lampa.Controller.toggle(active); } catch (e) {}
-        },
-        onSelect: function (a) {
-          try { Lampa.Controller.toggle(active); } catch (e) {}
-          if (a.jump) return uiToggle('jump');
-          play(a.item);
+        addDef('ft_added', 'added', 'tmdb/now_playing');
+        if (isShowTv()) {
+            addDef('ft_tv_new', 'tv_new', 'tmdb/tv_new');
+            addDef('ft_tv_popular', 'tv_popular', 'tmdb/tv_popular');
         }
-      });
-    } catch (e) {}
-  }
-
-  function logoOn() {
-    return get('nova_lumio_logo', true) !== false;
-  }
-
-  function logoLang() {
-    var lang = String(get('language', 'ru') || 'ru').toLowerCase();
-    var map = { ua: 'uk', ukr: 'uk', rus: 'ru', eng: 'en', cn: 'zh', by: 'be' };
-    return map[lang] || lang;
-  }
-
-  function logoPick(list) {
-    if (!list || !list.length) return '';
-    var lang = logoLang();
-    var i;
-
-    for (i = 0; i < list.length; i++) {
-      if (list[i] && list[i].iso_639_1 === lang && list[i].file_path) return list[i].file_path;
-    }
-    for (i = 0; i < list.length; i++) {
-      if (list[i] && list[i].iso_639_1 === 'en' && list[i].file_path) return list[i].file_path;
-    }
-    for (i = 0; i < list.length; i++) {
-      if (list[i] && list[i].file_path) return list[i].file_path;
-    }
-    return '';
-  }
-
-  function logoSize() {
-    var want = String(get('logo_size', 'w780') || 'w780');
-    if (want === 'original') return 'original';
-    if (want === 'w300' || want === 'w500') return 'w780';
-    return /^w\d+$/.test(want) ? want : 'w780';
-  }
-
-  function logoUrl(path) {
-    if (!path) return '';
-    try {
-      return Lampa.TMDB.image('t/p/' + logoSize() + String(path).replace('.svg', '.png'));
-    } catch (e) {
-      return '';
-    }
-  }
-
-  function logoMeasure(picture) {
-    var width = 48;
-    var height = Math.max(1, Math.round((picture.naturalHeight || 1) * (width / (picture.naturalWidth || width))));
-    var canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    var ctx = canvas.getContext('2d');
-    if (!ctx) return '';
-    ctx.drawImage(picture, 0, 0, width, height);
-    var data = ctx.getImageData(0, 0, width, height).data;
-    var dark = 0;
-    var bright = 0;
-    var spread = 0;
-    var count = 0;
-    for (var i = 0; i < data.length; i += 4) {
-      if (data[i + 3] < 60) continue;
-      var r = data[i] / 255;
-      var g = data[i + 1] / 255;
-      var b = data[i + 2] / 255;
-      var top = Math.max(r, g, b);
-      count++;
-      if (top >= LOGO_VISIBLE) bright++;
-      if (top >= LOGO_DARK) continue;
-      dark++;
-      spread += top - Math.min(r, g, b);
-    }
-    if (!count) return '';
-    if (bright / count >= LOGO_BRIGHT_SHARE) return 'ok';
-    if (dark / count < LOGO_DARK_SHARE) return 'ok';
-    return spread / dark < 0.18 ? 'invert' : 'glow';
-  }
-
-  function logoDirect(path) {
-    if (!path) return '';
-    return 'https://image.tmdb.org/t/p/' + logoSize() + String(path).replace('.svg', '.png');
-  }
-
-  function logoTone(src, path, done) {
-    if (!src || liteMode()) return done('ok');
-    var box = cached(LOGO_TONE_KEY, 500, {});
-    if (box && typeof box[src] === 'string') return done(box[src]);
-    if (LOGO_BLIND[src]) return done('blind');
-
-    var urls = [src];
-    var direct = logoDirect(path);
-    if (direct && urls.indexOf(direct) === -1) urls.push(direct);
-
-    var at = 0;
-    var step = function () {
-      if (at >= urls.length) {
-        LOGO_BLIND[src] = true;
-        return done('blind');
-      }
-      var url = urls[at++];
-      var probe;
-      try { probe = new Image(); } catch (e) { return done('blind'); }
-      probe.crossOrigin = 'anonymous';
-      probe.onload = function () {
-        var tone = '';
-        try { tone = logoMeasure(probe); } catch (e) { tone = ''; }
-        if (tone !== 'invert' && tone !== 'glow' && tone !== 'ok') return step();
-        var now = cached(LOGO_TONE_KEY, 500, {});
-        if (now && typeof now === 'object') {
-          now[src] = tone;
-          save(LOGO_TONE_KEY, now);
+        addDef('ft_popular', 'popular', 'tmdb/popular');
+        if (isShowAnime()) {
+            addDef('ft_anime', 'anime', 'tmdb/anime');
         }
-        done(tone);
-      };
-      probe.onerror = step;
-      probe.src = url;
-    };
-    step();
-  }
-
-  function logoKey(target) {
-    var card = target || movie;
-    return ((card && card.id) || 0) + ':' + logoLang();
-  }
-
-  function logoWarm(path) {
-    var src = logoUrl(path);
-    if (!src || LOGO_WARM[src]) return src;
-    try {
-      var probe = new Image();
-      probe.src = src;
-      LOGO_WARM[src] = probe;
-    } catch (e) {}
-    return src;
-  }
-
-  function logoEntry(key) {
-    var box = cached(LOGO_CACHE_KEY, 500, {});
-    var mine = box && box[key];
-    if (typeof mine === 'string') return mine ? { p: mine, t: 0 } : null;
-    if (mine && typeof mine === 'object' && typeof mine.p === 'string') return mine;
-    var old = cached('nova_skin_logo_cache', 500, {});
-    var was = old && old[key];
-    return typeof was === 'string' && was ? { p: was, t: 0 } : null;
-  }
-
-  function logoFresh(entry) {
-    if (!entry) return false;
-    if (entry.p) return true;
-    return Date.now() - (entry.t || 0) < LOGO_RETRY;
-  }
-
-  function logoRemember(key, path, answered) {
-    if (path) LOGO_MEM[key] = path;
-    else if (answered) LOGO_MEM[key] = '';
-    else delete LOGO_MEM[key];
-    if (!path && !answered) return;
-    var box = cached(LOGO_CACHE_KEY, 500, {});
-    if (box && typeof box === 'object') {
-      box[key] = { p: path || '', t: Date.now() };
-      save(LOGO_CACHE_KEY, box);
-    }
-  }
-
-  function logoPeek(target) {
-    if (!logoOn()) return '';
-    var key = logoKey(target);
-    if (typeof LOGO_MEM[key] === 'string') return LOGO_MEM[key];
-    var entry = logoEntry(key);
-    if (!logoFresh(entry)) return '';
-    LOGO_MEM[key] = entry.p;
-    if (entry.p) logoWarm(entry.p);
-    return entry.p;
-  }
-
-  function logoLoad(done) {
-    return logoFetch(movie, done);
-  }
-
-  function logoUrls(card) {
-    var id = tmdbId(card);
-    if (!id) return [];
-
-    var kind = tmdbKind(card);
-    var lang = logoLang();
-    var langs = lang === 'en' ? 'en,null' : lang + ',en,null';
-    var kinds = kind === 'tv' ? ['tv', 'movie'] : ['movie', 'tv'];
-    var out = [];
-
-    kinds.forEach(function (which) {
-      [langs, ''].forEach(function (filter) {
-        var url = '';
-        try {
-          url = Lampa.TMDB.api(which + '/' + id + '/images?api_key=' + Lampa.TMDB.key() +
-            (filter ? '&include_image_language=' + filter : ''));
-        } catch (e) {
-          url = '';
+        if (isShowKinocheck()) {
+            addDef('ft_kinocheck_trending', 'kinocheck_trending', 'kinocheck/trending');
+            addDef('ft_kinocheck_latest', 'kinocheck_latest', 'kinocheck/latest');
         }
-        if (url && out.indexOf(url) === -1) out.push(url);
-      });
-    });
-
-    return out;
-  }
-
-  function logoFetch(target, done) {
-    var card = target || movie;
-    if (!logoOn() || !card || !card.id) return done('');
-
-    var cache_key = logoKey(card);
-    if (typeof LOGO_MEM[cache_key] === 'string') return done(LOGO_MEM[cache_key]);
-
-    var entry = logoEntry(cache_key);
-    if (logoFresh(entry)) {
-      LOGO_MEM[cache_key] = entry.p;
-      if (entry.p) logoWarm(entry.p);
-      return done(entry.p);
-    }
-
-    var urls = logoUrls(card);
-    if (!urls.length) return done('');
-
-    var at = 0;
-    var answered = false;
-
-    var finish = function (path) {
-      logoRemember(cache_key, path, answered);
-      if (path) logoWarm(path);
-      done(path || '');
-    };
-
-    var step = function () {
-      if (at >= urls.length) return finish('');
-      var url = urls[at++];
-      var net = null;
-      try { net = new Lampa.Reguest(); } catch (e) { net = null; }
-      if (!net) return finish('');
-      try { net.timeout(8000); } catch (e) {}
-      net.silent(url, function (answer) {
-        var list = answer && typeof answer === 'object' ? answer.logos : null;
-        if (list && typeof list.length === 'number') answered = true;
-        var path = logoPick(list);
-        if (path) return finish(path);
-        step();
-      }, function () {
-        step();
-      });
-    };
-
-    step();
-  }
-
-  function numId(value) {
-    if (typeof value === 'number') return value > 0 ? value : 0;
-    if (typeof value === 'string' && /^\d+$/.test(value)) return parseInt(value, 10) || 0;
-    return 0;
-  }
-
-  function tmdbId(target) {
-    var card = target || movie;
-    if (!card) return 0;
-    var source = String(card.source || 'tmdb').toLowerCase();
-    var own = (source === 'cub' || source === 'tmdb') ? card.id : 0;
-    return numId(own) || numId(card.tmdb_id) || 0;
-  }
-
-  function tmdbKind(target) {
-    var card = target || movie;
-    if (!card) return 'movie';
-    var kind = String(card.media_type || card.type || '').toLowerCase();
-    if (kind === 'tv' || kind === 'movie') return kind;
-    if (card.number_of_seasons || card.number_of_episodes || card.seasons ||
-        card.first_air_date || card.last_air_date ||
-        card.name || card.original_name) return 'tv';
-    if (card === movie && serial) return 'tv';
-    return 'movie';
-  }
-
-  function seasonPlanned(season, done) {
-    var id = tmdbId();
-    if (!id || !season) return done(0);
-
-    var key = id + ':' + season;
-    var box = cached('nova_skin_season_cache', 300, {});
-    if (typeof box[key] === 'number') return done(box[key]);
-
-    var api = null;
-    try { api = Lampa.Api.sources.tmdb; } catch (e) { api = null; }
-    if (!api || typeof api.get !== 'function') return done(0);
-
-    var keep = function (count) {
-      var now = cached('nova_skin_season_cache', 300, {});
-      if (now && typeof now === 'object') {
-        now[key] = count || 0;
-        save('nova_skin_season_cache', now);
-      }
-      done(count || 0);
-    };
-
-    try {
-      api.get('tv/' + id + '/season/' + season, {}, function (data) {
-        keep((data && data.episodes && data.episodes.length) || 0);
-      }, function () {
-        done(0);
-      });
-    } catch (e) {
-      done(0);
-    }
-  }
-
-  function logoSlot() {
-    if (!ui.hero) return null;
-    var slot = ui.hero.find('.nova-hero__title');
-    if (slot.length) return slot;
-    slot = ui.hero.find('.nova-hero__mark');
-    return slot.length ? slot : null;
-  }
-
-  function logoDraw(box, path, name) {
-    if (!box) return;
-    var src = logoUrl(path);
-    if (!src) return box.removeClass('nova-hero__title--logo').text(name);
-
-    var picture = $('<img alt="">');
-    picture.on('error', function () {
-      box.removeClass('nova-hero__title--logo').text(name);
-    });
-    picture.attr('src', src);
-    box.addClass('nova-hero__title--logo').empty().append(picture);
-    logoTone(src, path, function (tone) {
-      if (!picture.parent().length) return;
-      if (tone === 'invert') picture.addClass('nova-logo--invert');
-      else if (tone === 'glow') picture.addClass('nova-logo--glow');
-      else if (tone === 'blind') picture.addClass('nova-logo--edge');
-    });
-  }
-
-  function heroLogo() {
-    var slot = logoSlot();
-    if (!slot) return;
-
-    var name = movie.title || movie.name || '';
-    if (!logoOn()) return slot.removeClass('nova-hero__title--logo').text(name);
-
-    var ready = logoPeek(movie);
-    if (ready) return logoDraw(slot, ready, name);
-
-    var want = movie.id;
-    logoFetch(movie, function (path) {
-      if (!ui.hero || !movie || movie.id !== want) return;
-      logoDraw(logoSlot(), path, name);
-    });
-  }
-
-  function heroStatic(withArt) {
-    if (!ui.hero) return;
-
-    if (withArt) {
-      var meta = ui.hero.find('.nova-hero__meta').empty();
-      var badge = knownQuality(currentSourceKey()) || splitSourceName(sourceTitle()).badge;
-      if (badge) meta.append('<div class="nova-badge">' + esc(badge) + '</div>');
-      if (movie.vote_average) {
-        meta.append('<div>\u2605 ' + parseFloat(movie.vote_average + '').toFixed(1) + '</div>');
-      }
-      var year = ((movie.release_date || movie.first_air_date || '') + '').slice(0, 4);
-      if (year) meta.append('<div>' + esc(year) + '</div>');
-      var mins = episodeRuntime();
-      if (mins) meta.append('<div>' + esc(runtimeText(mins * 60)) + '</div>');
-    }
-
-    var hint = [];
-    var source = splitSourceName(sourceTitle()).name;
-    if (source) hint.push(source);
-    var voice = groups.voice ? groups.voice.subtitle : '';
-    if (voice) hint.push(voice);
-    ui.hero.find('.nova-hero__hint').text(hint.join(' \u00b7 '));
-
-    ui.hero.find('.nova-hero__progress').empty().hide();
-    ui.hero.find('.nova-hero__season').hide();
-  }
-
-  function buildHero() {
-    if (!heroEnabled()) {
-      ui.hero_box.empty();
-      ui.hero = null;
-      ui.hero_kind = '';
-      return null;
-    }
-
-    var target = nav ? null : pickResume(items);
-    var button = playButton();
-    var kind = target ? 'full' : 'static';
-    var withArt = artEnabled();
-
-    if (ui.hero && ui.hero_kind !== kind) {
-      button.detach();
-      nextButton().detach();
-      ui.hero_box.empty();
-      ui.hero = null;
-    }
-
-    if (!ui.hero) {
-      ui.hero_kind = kind;
-      ui.hero = $('<div class="nova-hero">' +
-        (withArt ? '<div class="nova-hero__bg"><img alt=""></div><div class="nova-hero__shade"></div>' : '') +
-        '<div class="nova-hero__body">' +
-        (withArt ? '<div class="nova-hero__title"></div><div class="nova-hero__meta"></div><div class="nova-hero__descr"></div>' : '') +
-        '<div class="nova-hero__actions">' +
-        (withArt ? '' : '<div class="nova-hero__mark"></div>') +
-        '<div class="nova-hero__hint"></div></div>' +
-        '<div class="nova-hero__season" style="display:none"></div>' +
-        '</div>' +
-        '<div class="nova-hero__progress" style="display:none"></div>' +
-        '</div>');
-
-      if (!withArt) ui.hero.addClass('nova-hero--compact');
-
-      if (withArt) {
-        ui.hero.find('.nova-hero__title').text(movie.title || movie.name || '');
-        ui.hero.find('.nova-hero__descr').text(movie.overview || '');
-      }
-
-      heroLogo();
-
-      if (withArt) heroArtDraw(ui.hero);
-
-      ui.hero_box.empty().append(ui.hero);
-    }
-
-    if (!target) {
-      button.detach();
-      nextButton().detach();
-      heroStatic(withArt);
-      return null;
-    }
-
-    ui.hero.find('.nova-hero__actions').prepend(button);
-
-    var started = target.percent > 0 && target.percent < SEEN_PERCENT;
-    var next = serial ? nextItem(target) : null;
-    var next_button = nextButton();
-    if (next && started) {
-      next_button.find('.nova-btn__label')
-        .text(text('nova_next_episode', 'nova_skin_next_episode') + episodeSuffix(next));
-      button.after(next_button);
-    } else next_button.detach();
-
-    if (withArt) {
-      var meta = ui.hero.find('.nova-hero__meta').empty();
-      var badge = shortQuality(target.quality) || splitSourceName(sourceTitle()).badge;
-      if (badge) meta.append('<div class="nova-badge">' + esc(badge) + '</div>');
-      if (movie.vote_average) {
-        meta.append('<div>\u2605 ' + parseFloat(movie.vote_average + '').toFixed(1) + '</div>');
-      }
-      var year = ((movie.release_date || movie.first_air_date || '') + '').slice(0, 4);
-      if (year) meta.append('<div>' + esc(year) + '</div>');
-      if (target.time) meta.append('<div>' + esc(target.time) + '</div>');
-    }
-
-    var label = started ? text('nova_continue', 'nova_skin_continue') : text('nova_watch', 'nova_skin_watch');
-    if (serial && target.numbered) {
-      label += ' \u00b7 S' + (seasonNumber() || 1) + ' E' + target.num;
-    }
-    button.find('.nova-btn__label').text(label);
-
-    var hint = [];
-    var source = splitSourceName(sourceTitle()).name;
-    if (source) hint.push(source);
-    var voice = groups.voice ? groups.voice.subtitle : '';
-    if (voice) hint.push(voice);
-    ui.hero.find('.nova-hero__hint').text(hint.join(' \u00b7 '));
-
-    var season = serial && !nav && items.length > 1 ? seasonSeen(items) : null;
-
-    var season_line = ui.hero.find('.nova-hero__season');
-    if (season) {
-      season_line.text(seasonText(season)).show();
-
-      if (season.planned <= season.total) {
-        var want_season = seasonNumber() || 1;
-        var want_id = tmdbId();
-        seasonPlanned(want_season, function (planned) {
-          if (!planned || planned <= season.total) return;
-          if (!ui.hero || tmdbId() !== want_id || (seasonNumber() || 1) !== want_season) return;
-          var box = ui.hero.find('.nova-hero__season');
-          if (!box.length) return;
-          season.planned = planned;
-          box.text(seasonText(season)).show();
-        });
-      }
-    } else season_line.hide();
-
-    var progress = ui.hero.find('.nova-hero__progress').empty();
-    var percent = season
-      ? Math.round(season.seen / season.total * 100)
-      : Math.min(100, target.percent);
-    if (percent > 0) {
-      progress.show().append('<div class="time-line"><div style="width:' + percent + '%"></div></div>');
-    } else progress.hide();
-
-    return button;
-  }
-
-  function uiToggle(key) {
-    var opening = ui_open !== key;
-    lockRelease();
-    ui_open = opening ? key : '';
-    ui_focus = key;
-
-    if (opening) {
-      if (key === 'source') {
-        var list = groups.sort || [];
-        var pick = list[0];
-        list.forEach(function (item) {
-          if (item.selected) pick = item;
-        });
-        if (pick) ui_focus = focusKey(pick);
-      } else if (key === 'season') ui_focus = 'season:' + selectedIndex(groups.season);
-      else if (key === 'voice') ui_focus = 'voice:' + selectedIndex(groups.voice);
-    }
-
-    buildRows();
-
-    if (opening) {
-      var entry = dropEntry();
-      var seat = entry ? $(entry).attr('data-nova-focus') : '';
-      if (seat) ui_focus = seat;
-    }
-
-    if (opening && key === 'source') probeRun();
-    else probeStop();
-
-    lockFocus(ui_focus, opening ? 0 : 900);
-
-    restoreFocus(false);
-    contentEnable();
-    if (opening) dropShowSoon();
-  }
-
-  function selectedIndex(group) {
-    if (!group || !group.items) return 0;
-    for (var i = 0; i < group.items.length; i++) {
-      if (group.items[i].selected) return typeof group.items[i].index === 'number' ? group.items[i].index : i;
-    }
-    return 0;
-  }
-
-  function chip(key, value, extra) {
-    var box = $('<div class="nova-chip selector"></div>');
-    box.attr('data-nova-focus', key);
-    if (extra && extra.icon) box.append(extra.icon);
-    if (extra && extra.badge) box.append($('<span class="nova-chip__badge"></span>').text(extra.badge));
-    box.append($('<span class="nova-chip__label"></span>').text(value || ''));
-    if (!(extra && extra.plain)) box.append(ICON.chevron);
-    if (extra && extra.active) box.addClass('nova-chip--active');
-    if (extra && extra.empty) box.addClass('nova-chip--empty');
-    if (extra && extra.dot) box.append('<span class="nova-chip__dot"></span>');
-    return box;
-  }
-
-  function markSourceBusy(item) {
-    if (!ui.rows) return;
-    try {
-      var box = ui.rows.find('[data-nova-focus="source"]').first();
-      if (!box.length) return;
-      var parts = splitSourceName(item.title || '');
-      box.addClass('nova-chip--busy');
-      box.find('.nova-chip__label').text(parts.name || item.title || '');
-      var badge = box.find('.nova-chip__badge');
-      var value = knownQuality(item.source || item.title) || parts.badge;
-      if (value) {
-        if (badge.length) badge.text(value);
-        else box.prepend($('<span class="nova-chip__badge"></span>').text(value));
-      } else badge.remove();
-    } catch (e) {}
-  }
-
-  var switch_guard_timer = null;
-
-  function chooseSource(item) {
-    if (!item) return;
-    var host_filter = activeFilter(root) || filter;
-    if (!host_filter) {
-      try {
-        if (root) root.find('.explorer__files-head .filter--sort').first().trigger('hover:enter');
-      } catch (e) {}
-      return;
-    }
-    var hasOnSelect = typeof host_filter.onSelect === 'function';
-    var hasListener = !!(host_filter.listener && typeof host_filter.listener.send === 'function');
-    if (!hasOnSelect && !hasListener) {
-      try {
-        if (root) root.find('.explorer__files-head .filter--sort').first().trigger('hover:enter');
-      } catch (e) {}
-      return;
-    }
-
-    var prev_key = currentSourceKey();
-    var sort_list = (host_filter.nova_lumio_sets && host_filter.nova_lumio_sets.sort) || groups.sort || [];
-    var prev_selected = null;
-    for (var si = 0; si < sort_list.length; si++) {
-      if (sort_list[si] && sort_list[si].selected) prev_selected = sort_list[si];
-      if (sort_list[si]) sort_list[si].selected = (sort_list[si] === item);
-    }
-    try {
-      if (typeof host_filter.chosen === 'function' && item.title) {
-        host_filter.chosen('sort', [item.title]);
-      }
-    } catch (e) {}
-
-    ui_open = '';
-    signature = '';
-    note_sig = '';
-    buildRows();
-    markSourceBusy(item);
-    if (ui.list) listHold().empty().append(skeleton(4));
-    refreshCollection();
-    focusChip('source');
-    switchStart('source');
-    hopReset();
-    probeStop();
-    hop.tried[item.source || item.title] = true;
-
-    keepAlive(function () {
-      if (hasOnSelect) host_filter.onSelect('sort', item);
-      else if (hasListener) host_filter.listener.send('select', { type: 'sort', item: item });
-    });
-
-    clearTimeout(switch_guard_timer);
-    switch_guard_timer = setTimeout(function () {
-      if (!inSkin() || !ui.list || !ui.list.find('.nova-skeleton').length) return;
-      if (nativeState()) return;
-      if (collect().length) {
-        if (prev_selected && currentSourceKey() === (item.source || item.title)) {
-          for (var rj = 0; rj < sort_list.length; rj++) {
-            if (sort_list[rj]) sort_list[rj].selected = (sort_list[rj] === prev_selected);
-          }
-          try {
-            if (typeof host_filter.chosen === 'function' && prev_selected.title) {
-              host_filter.chosen('sort', [prev_selected.title]);
-            }
-          } catch (e) {}
-        }
-        switchDone();
-        inplaceStop();
-        signature = '';
-        draw();
-      }
-    }, 1800);
-  }
-
-  function chooseOption(group, index) {
-    var host_filter = activeFilter(root) || filter;
-    if (!host_filter || typeof host_filter.onSelect !== 'function') return;
-    ui_open = '';
-    signature = '';
-    buildRows();
-    if (ui.list) listHold().empty().append(skeleton(4));
-    refreshCollection();
-    focusChip(group.stype);
-    switchStart(group.stype);
-    keepAlive(function () {
-      host_filter.onSelect('filter', { stype: group.stype }, { index: index });
-    });
-  }
-
-  function openExtra(index) {
-    var entry = extras[index];
-    if (!entry) return;
-
-    var key = 'extra:' + index;
-    if (ui_open === key) return uiToggle(key);
-
-    ui_open = '';
-    extra_menu = null;
-    captured = null;
-    switchStart(key);
-
-    capturing = true;
-    try { entry.node.trigger('hover:enter'); } catch (e) {}
-    capturing = false;
-
-    if (!captured) return;
-
-    switchDone();
-    lockRelease();
-
-    extra_menu = { key: key, params: captured };
-    captured = null;
-    ui_open = key;
-
-    var at = 0;
-    (extra_menu.params.items || []).forEach(function (item, order) {
-      if (item && item.selected) at = order;
-    });
-    ui_focus = key + ':' + at;
-
-    buildRows();
-    lockFocus(ui_focus);
-    restoreFocus(false);
-    contentEnable();
-    dropShowSoon();
-  }
-
-  function extraRow() {
-    var params = extra_menu.params || {};
-    var key = extra_menu.key;
-    var row = $('<div class="nova-drop"></div>');
-
-    (params.items || []).forEach(function (item, index) {
-      var box = chip(key + ':' + index, item.title || item.name || '', {
-        active: !!item.selected,
-        plain: true
-      });
-      bind(box, function () {
-        if (item.selected) return uiToggle(key);
-        ui_open = '';
-        buildRows();
-        if (ui.list) listHold().empty().append(skeleton(4));
-        refreshCollection();
-        focusChip(key);
-        switchStart(key);
-        inplaceStart();
-        keepAlive(function () {
-          if (typeof params.onSelect === 'function') params.onSelect(item);
-        });
-      });
-      row.append(box);
-    });
-
-    ui.rows.append(row);
-  }
-
-  function focusChip(key) {
-    var chip = ui.rows ? ui.rows.find('.nova-toolbar [data-nova-focus="' + key + '"]').first() : null;
-    if (!chip || !chip.length) chip = seek(key);
-    if (chip && chip.length) return focusNode(chip);
-    return false;
-  }
-
-  function sourceActive(item, key, state, graded) {
-    if (state === 'empty') return false;
-    if (item.selected || state === 'ok') return true;
-    if (knownQuality(key)) return true;
-    if (item.ghost) return false;
-    if (!graded) return true;
-    return !!splitSourceName(item.title).badge;
-  }
-
-  function sourceRow() {
-    var sort = groups.sort || [];
-    var probe = probeCache(movie.id).list || {};
-    var life = lifeKnown();
-    var visible = sort.slice();
-    var hidden = [];
-
-    var row = $('<div class="nova-drop"></div>');
-
-    visible.forEach(function (item, order) {
-      var key = item.source || item.title;
-      var parts = splitSourceName(item.title);
-      var state = probe[key] ? probe[key].s : (life ? (item.ghost ? 'empty' : 'ok') : '');
-      var box = chip(focusKey(item), parts.name, {
-        badge: knownQuality(key) || parts.badge,
-        active: !!item.selected,
-        empty: probeShow() && state === 'empty',
-        dot: probeShow() && state === 'ok',
-        plain: true
-      });
-      box.attr('data-nova-src', key);
-      if (probe_busy && probe_queue[key] && !state && !item.selected) box.addClass('nova-chip--checking');
-      bind(box, function () {
-        if (item.selected) return uiToggle('source');
-        chooseSource(item);
-      });
-      row.append(box);
-    });
-
-    if (!ui_all_sources && hidden.length) {
-      var more = chip('src:more', text('nova_more_sources', 'nova_skin_more_sources')
-        .replace('{count}', hidden.length), { plain: true });
-      more.addClass('nova-chip--more');
-      bind(more, function () {
-        ui_all_sources = true;
-        var want = hidden.length ? focusKey(hidden[0]) : '';
-        buildRows();
-        if (want && !seek(want)) want = '';
-        if (!want) {
-          var seat = dropEntry();
-          if (seat) want = $(seat).attr('data-nova-focus') || '';
-        }
-        if (want) lockFocus(want);
-        restoreFocus(false);
-        contentEnable();
-        dropShowSoon();
-        probeRun();
-      });
-      row.append(more);
-    }
-
-    ui.rows.append(row);
-  }
-
-  function optionRow(group) {
-    var order = group.items.map(function (item, index) {
-      return { item: item, index: typeof item.index === 'number' ? item.index : index, seat: index };
-    });
-
-    if (group.stype === 'voice') {
-      order.sort(function (a, b) {
-        return (voiceRank(a.item.title) - voiceRank(b.item.title)) || (a.seat - b.seat);
-      });
-    }
-
-    var plain_season = group.stype === 'season' && !serial;
-
-    var row = $('<div class="nova-drop"></div>');
-    order.forEach(function (entry) {
-      var box = chip(group.stype + ':' + entry.index,
-        plain_season ? partTitle(entry.item.title) : entry.item.title, {
-        active: !!entry.item.selected,
-        plain: true
-      });
-      bind(box, function () {
-        if (entry.item.selected) return uiToggle(group.stype);
-        chooseOption(group, entry.index);
-      });
-      row.append(box);
-    });
-    ui.rows.append(row);
-  }
-
-  var FIT_STEPS = ['nova-toolbar--tight', 'nova-toolbar--tighter', 'nova-toolbar--clip'];
-
-  function isMobilePortrait() {
-    try {
-      return window.innerWidth < 600 && window.innerHeight > window.innerWidth;
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function fitToolbar(toolbar) {
-    toolbar.removeClass(FIT_STEPS.join(' '));
-
-    var node = toolbar[0];
-    if (!node) return;
-
-    var mobilePortrait = isMobilePortrait();
-    var room = node.clientWidth || 0;
-
-    if (mobilePortrait && extras.length) {
-      toolbar.addClass(FIT_STEPS[0]);
-      for (var j = 1; j < FIT_STEPS.length; j++) {
-        if (node.scrollWidth <= node.clientWidth + 1) return;
-        toolbar.addClass(FIT_STEPS[j]);
-      }
-      return;
-    }
-
-    if (!room) {
-      if (extras.length) toolbar.addClass(FIT_STEPS[0]);
-      return;
-    }
-
-    for (var i = 0; i < FIT_STEPS.length; i++) {
-      if (node.scrollWidth <= node.clientWidth + 1) return;
-      toolbar.addClass(FIT_STEPS[i]);
-    }
-  }
-
-  function pageTitle(page) {
-    var first = items[page.start] ? items[page.start].num : page.start + 1;
-    var tail = items[page.end] ? items[page.end].num : page.end + 1;
-    return first === tail ? String(first) : first + '\u2013' + tail;
-  }
-
-  function jumpRow() {
-    var list = pages(items.length);
-    var row = $('<div class="nova-drop"></div>');
-    list.forEach(function (page) {
-      var box = chip('jump:' + page.start, pageTitle(page), {
-        active: page.start === ui_page,
-        plain: true
-      });
-      bind(box, function () {
-        showPage(page.start, page.start);
-      });
-      row.append(box);
-    });
-    ui.rows.append(row);
-  }
-
-  function buildRows() {
-    var rows = ui.rows.empty();
-    var toolbar = $('<div class="nova-toolbar"></div>');
-    chip_actions = {};
-
-    var addChip = function (key, title, value, extra) {
-      if (title) toolbar.append($('<div class="nova-toolbar__label"></div>').text(title));
-      var box = chip(key, value, extra);
-      if (ui_open === key) box.addClass('nova-chip--active');
-      chip_actions[key] = {
-        enter: extra && extra.action ? extra.action : function () { uiToggle(key); },
-        long: extra && extra.long ? extra.long : null
-      };
-      bind(box, chip_actions[key].enter, chip_actions[key].long);
-      toolbar.append(box);
-    };
-
-    extras.forEach(function (entry, index) {
-      var origin = entry.node;
-      addChip('extra:' + index, entry.label, entry.value, {
-        action: function () { openExtra(index); },
-        long: function () {
-          try { origin.trigger('hover:long'); } catch (e) {}
-        }
-      });
-    });
-
-    var sort = groups.sort || [];
-    if (sort.length) {
-      var parts = splitSourceName(sourceTitle());
-      var current = null;
-      sort.forEach(function (item) {
-        if (item.selected) current = item;
-      });
-      var key = current ? (current.source || current.title) : '';
-      addChip('source', text('nova_source', 'nova_skin_source'), parts.name, {
-        badge: knownQuality(key) || parts.badge
-      });
-    }
-
-    if (groups.season && groups.season.items.length > 1) {
-      if (serial) {
-        addChip('season', groups.season.title || text('torrent_serial_season', 'nova_skin_season'),
-          groups.season.subtitle || '', {});
-      } else {
-        addChip('season', text('nova_playlist', 'nova_skin_playlist'),
-          partTitle(groups.season.subtitle), {});
-      }
-    }
-
-    if (groups.voice && groups.voice.items.length > 1) {
-      addChip('voice', groups.voice.title || text('torrent_parser_voice', 'nova_skin_voice'),
-        groups.voice.subtitle || '', {});
-    }
-
-    if (!nav && items.length > JUMP_FROM) {
-      var now = pageAt(pages(items.length), ui_page > 0 ? ui_page : 0);
-      addChip('jump', serial
-        ? text('nova_jump', 'nova_skin_jump')
-        : text('nova_files', 'nova_skin_files'), pageTitle(now), {});
-    }
-
-    rows.append(toolbar);
-    fitToolbar(toolbar);
-
-    if (ui_open === 'source') sourceRow();
-    else if (ui_open === 'season' && groups.season) optionRow(groups.season);
-    else if (ui_open === 'voice' && groups.voice) optionRow(groups.voice);
-    else if (ui_open === 'jump') jumpRow();
-    else if (extra_menu && ui_open === extra_menu.key) extraRow();
-  }
-
-  function focusNode(target, gentle) {
-    if (!target) return false;
-    var node = target instanceof jQuery ? target[0] : target;
-    if (!node) return false;
-    if (!alive(node)) return false;
-    if (gentle) gentleMark();
-    last = node;
-    ui_focus = node.getAttribute ? (node.getAttribute('data-nova-focus') || '') : '';
-    scrollTo(node, gentle || chipSeat(node));
-    focusing = true;
-    try { Lampa.Controller.collectionFocus(node, host); } catch (e) {}
-    focusing = false;
-    return true;
-  }
-
-  function seek(key) {
-    if (!key || !ui.root) return null;
-    var found = ui.root.find('[data-nova-focus="' + key + '"]').first();
-    return found.length ? found : null;
-  }
-
-  function restoreFocus(fallback) {
-    gentleMark();
-    refreshCollection();
-    if (lockActive()) {
-      var locked = seek(ui_lock);
-      if (locked) return focusNode(locked, true);
-      if (focusChip(ui_lock)) return true;
-    }
-    var wanted = seek(ui_focus);
-    if (wanted) return focusNode(wanted, true);
-    if (preselectPage(ui_focus)) return true;
-    if (fallback) return focusNode(fallback, true);
-    if (ui_open) {
-      var seat = dropEntry();
-      if (seat) return focusNode(seat, true);
-    }
-    var chip = ui.rows.find('.nova-chip').first();
-    if (chip.length) return focusNode(chip, true);
-    return false;
-  }
-
-  function keyIndex(key) {
-    if (!key || String(key).indexOf('item:') !== 0) return -1;
-    var index = parseInt(String(key).slice(5), 10);
-    if (isNaN(index) || index < 0 || index >= items.length) return -1;
-    return index;
-  }
-
-  function preselectPage(key) {
-    var index = keyIndex(key);
-    if (index < 0) return false;
-    var item = items[index];
-    if (!item || (item.card && item.card.length)) return false;
-    if (items.length <= JUMP_FROM) return false;
-    var page = pageAt(pages(items.length), index);
-    if (page.start === ui_page) return false;
-    lockRelease();
-    ui_open = '';
-    ui_focus = '';
-    ui_page = page.start;
-    ui_page_focus = index;
-    setTimeout(redraw, 0);
-    return true;
-  }
-
-  function alive(node) {
-    var elem = node instanceof jQuery ? node[0] : node;
-    if (!elem) return false;
-    try {
-      return !!(document.body && document.body.contains(elem));
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function refreshCollection() {
-    if (!host || !alive(host)) return;
-    try { Lampa.Controller.collectionSet(host, false, true); } catch (e) {}
-  }
-
-  function inSkin() {
-    if (!ui.root || !ui.root[0] || !alive(ui.root[0])) return false;
-    if (!host || !alive(host) || !$.contains(host, ui.root[0])) return false;
-    var live = activeNode();
-    if (live && live !== ui.root[0] && !$.contains(live, ui.root[0])) return false;
-    return true;
-  }
-
-  function toolbarFocused() {
-    if (!inSkin() || !last) return false;
-    return ui.rows.find('.nova-toolbar').find(last).length > 0;
-  }
-
-  function rowsFocused() {
-    if (!inSkin() || !last) return false;
-    return ui.rows.find(last).length > 0;
-  }
-
-  function listFocused() {
-    if (!inSkin() || !last) return false;
-    return ui.list.find(last).length > 0;
-  }
-
-  function toolbarFocus() {
-    if (!inSkin()) return false;
-    var chip = ui.rows.find('.nova-toolbar [data-nova-focus="source"]').first();
-    if (!chip.length) chip = ui.rows.find('.nova-toolbar .nova-chip').first();
-    if (!chip.length) return false;
-    return focusNode(chip);
-  }
-
-  function layoutReady() {
-    try {
-      return document.body.offsetWidth > 0 || document.body.offsetHeight > 0;
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function shown(node) {
-    var elem = node instanceof jQuery ? node[0] : node;
-    if (!elem) return false;
-    try {
-      if (!$.contains(document.body, elem)) return false;
-      if (!layoutReady()) return true;
-      if (elem.offsetWidth <= 0 && elem.offsetHeight <= 0) return false;
-      return elem.offsetParent !== null;
-    } catch (e) {
-      return true;
-    }
-  }
-
-  function resumeTarget() {
-    var resume = pickResume(items);
-    if (!resume) return null;
-    if (resume.card && resume.card.length && shown(resume.card)) return resume.card;
-    if (preselectPage('item:' + resume.index)) return true;
-    return null;
-  }
-
-  function keepFocus() {
-    if (!inSkin()) return false;
-    refreshCollection();
-    var wanted = lockActive() ? seek(ui_lock) : null;
-    if (!wanted) wanted = seek(ui_focus);
-    if (wanted && !shown(wanted)) wanted = null;
-    if (!wanted && last && $.contains(ui.root[0], last) && shown(last)) wanted = $(last);
-    if (!wanted && preselectPage(ui_focus)) return true;
-    if ((!wanted || !wanted.length) && ui_open) {
-      var entry = dropEntry();
-      if (entry) wanted = $(entry);
-    }
-    if (!wanted || !wanted.length) {
-      if (ui.play && ui.play.length && ui.play.parent().length && shown(ui.play)) wanted = ui.play;
-      else {
-        var fallback = resumeTarget();
-        if (fallback === true) return true;
-        wanted = fallback || ui.list.find('.nova-card.selector').first();
-      }
-    }
-    if (!wanted || !wanted.length) return false;
-    if (!$.contains(ui.root[0], wanted[0])) return false;
-    return focusNode(wanted);
-  }
-
-  function dropFocused() {
-    if (!inSkin() || !last) return false;
-    var row = ui.rows.find('.nova-drop');
-    return !!(row.length && row.find(last).length);
-  }
-
-  function dropItems() {
-    if (!inSkin()) return [];
-    var row = ui.rows.find('.nova-drop');
-    if (!row.length) return [];
-    var out = [];
-    row.find('.selector').each(function () {
-      if (shown(this)) out.push(this);
-    });
-    return out;
-  }
-
-  function rowStep(dir) {
-    var nodes = dropItems();
-    if (!nodes.length || !last) return null;
-    var from = last.getBoundingClientRect();
-    if (!from.width && !from.height) return null;
-    var mid = from.left + from.width / 2;
-    var tol = Math.max(6, from.height / 2);
-    var line = null;
-    var i, box, edge, dist;
-    for (i = 0; i < nodes.length; i++) {
-      if (nodes[i] === last) continue;
-      box = nodes[i].getBoundingClientRect();
-      if (!box.width && !box.height) continue;
-      if (dir === 'up') {
-        if (box.bottom > from.top + tol) continue;
-        if (line === null || box.bottom > line) line = box.bottom;
-      } else {
-        if (box.top < from.bottom - tol) continue;
-        if (line === null || box.top < line) line = box.top;
-      }
-    }
-    if (line === null) return null;
-    var best = null;
-    var gap = 0;
-    for (i = 0; i < nodes.length; i++) {
-      if (nodes[i] === last) continue;
-      box = nodes[i].getBoundingClientRect();
-      if (!box.width && !box.height) continue;
-      edge = dir === 'up' ? box.bottom : box.top;
-      if (Math.abs(edge - line) > tol) continue;
-      dist = Math.abs(box.left + box.width / 2 - mid);
-      if (best === null || dist < gap) {
-        best = nodes[i];
-        gap = dist;
-      }
-    }
-    return best;
-  }
-
-  function dropEntry() {
-    var nodes = dropItems();
-    if (!nodes.length) return null;
-
-    var top = null;
-    var i, box;
-    for (i = 0; i < nodes.length; i++) {
-      box = nodes[i].getBoundingClientRect();
-      if (top === null || box.top < top) top = box.top;
-    }
-
-    function onTop(node) {
-      var rect = node.getBoundingClientRect();
-      if (!(rect.width || rect.height)) return true;
-      return rect.top - top <= Math.max(6, rect.height / 2);
-    }
-
-    var active = ui.rows.find('.nova-drop .nova-chip--active')[0];
-    if (active && shown(active) && onTop(active)) return active;
-
-    for (i = 0; i < nodes.length; i++) {
-      if (onTop(nodes[i])) return nodes[i];
-    }
-    return nodes[0];
-  }
-
-  function dropDown() {
-    if (!inSkin() || !ui_open) return false;
-    if (dropFocused()) {
-      var below = rowStep('down');
-      return below ? focusNode(below) : false;
-    }
-    if (!toolbarFocused()) return false;
-    var entry = dropEntry();
-    return entry ? focusNode(entry) : false;
-  }
-
-  function dropOwner() {
-    if (!inSkin() || !ui_open) return null;
-    var bar = ui.rows.find('.nova-toolbar');
-    var chip = bar.find('[data-nova-focus="' + ui_open + '"]').first();
-    if (!chip.length) chip = bar.find('.nova-chip--active').first();
-    if (!chip.length) chip = bar.find('.nova-chip').first();
-    return chip.length ? chip : null;
-  }
-
-  function heroFocused() {
-    if (!inSkin() || !last) return false;
-    return !!(ui.hero_box && ui.hero_box.find(last).length);
-  }
-
-  function dropUp() {
-    if (!dropFocused() || !ui_open) return false;
-    var above = rowStep('up');
-    if (above) return focusNode(above);
-    var chip = dropOwner();
-    if (!chip) return false;
-    return focusNode(chip);
-  }
-
-  function novaUp() {
-    if (!inSkin()) return false;
-    if (dropUp()) return true;
-    try {
-      if (window.Navigator && window.Navigator.canmove('up')) return false;
-    } catch (e) {}
-
-    if (rowsFocused()) {
-      if (ui.play && ui.play.length && ui.play.parent().length) {
-        lockRelease();
-        return focusNode(ui.play);
-      }
-      return false;
-    }
-    if (listFocused()) {
-      lockRelease();
-      return toolbarFocus();
-    }
-    return false;
-  }
-
-  function novaDown() {
-    if (!inSkin()) return false;
-    if (dropDown()) return true;
-    if (ui_open) {
-      if (heroFocused()) {
-        var owner = dropOwner();
-        if (owner) return focusNode(owner);
-      }
-      return false;
-    }
-    if (!toolbarFocused() || items.length < 2) return false;
-    lockRelease();
-    var target = pickResume(items);
-    if (target && target.card && target.card.length) return focusNode(target.card);
-    return false;
-  }
-
-  function dropSide(dir) {
-    var nodes = dropItems();
-    if (!nodes.length || !last) return null;
-    var at = -1;
-    for (var i = 0; i < nodes.length; i++) {
-      if (nodes[i] === last) {
-        at = i;
-        break;
-      }
-    }
-    if (at === -1) return null;
-    var next = dir === 'left' ? at - 1 : at + 1;
-    if (next < 0 || next >= nodes.length) return null;
-    return nodes[next];
-  }
-
-  function novaRight() {
-    if (!inSkin()) return false;
-    try {
-      if (window.Navigator && window.Navigator.canmove('right')) return false;
-    } catch (e) {}
-    if (ui_open && dropFocused()) {
-      var ahead = dropSide('right');
-      if (ahead) return focusNode(ahead);
-      return true;
-    }
-    return toolbarFocus();
-  }
-
-  function novaLeft() {
-    if (!inSkin()) return false;
-    try {
-      if (window.Navigator && window.Navigator.canmove('left')) return false;
-    } catch (e) {}
-    if (!ui_open) return false;
-    if (dropFocused()) {
-      var back = dropSide('left');
-      if (back) return focusNode(back);
-      return true;
-    }
-    return false;
-  }
-
-  function nativeState() {
-    var hasCards = $(host).find(cardSelector()).filter(function () {
-      var el = $(this);
-      if (el.closest('.nova-lumio-root').length || el.hasClass('torrent-item')) return false;
-      var inlineDisplay = '';
-      try { inlineDisplay = this.style ? this.style.display : ''; } catch (e) {}
-      return inlineDisplay !== 'none';
-    }).length > 0;
-    var empty = $(host).find('.lumio-empty').not('.nova-lumio-root .lumio-empty').first();
-    if (!empty.length) return null;
-    if (hasCards) {
-      empty.addClass('nova-hidden');
-      return null;
-    }
-    if (empty.hasClass('nexus-loader') || empty.find('.nexus-loader__status').length) {
-      return { kind: 'loading', node: empty };
-    }
-    if (empty.find('.broadcast__scan').length && !empty.find('.online-empty__title,.lumio-empty__title,.empty__title').length) {
-      return { kind: 'loading', node: empty };
-    }
-    return { kind: 'note', node: empty };
-  }
-
-  var KNOWN_KEY = 'nova_lumio_components';
-
-  function knownList() {
-    var box = get(KNOWN_KEY, []);
-    return Object.prototype.toString.call(box) === '[object Array]' ? box : [];
-  }
-
-  function knownRemember() {
-    var name = '';
-    try {
-      var current = Lampa.Activity.active();
-      name = String((current && current.component) || '');
-    } catch (e) {
-      name = '';
-    }
-    if (!name) return;
-    var box = knownList();
-    if (box.indexOf(name) !== -1) return;
-    box.push(name);
-    if (box.length > 20) box.shift();
-    save(KNOWN_KEY, box);
-  }
-
-  function knownNow() {
-    var name = '';
-    try {
-      var current = Lampa.Activity.active();
-      name = String((current && current.component) || '');
-    } catch (e) {
-      name = '';
-    }
-    if (!name) return false;
-    return knownList().indexOf(name) !== -1;
-  }
-
-  function blank() {
-    if (!root || !host) return false;
-    if (!knownNow()) return false;
-    var body = $(host).children().not('.nova-lumio-root').not('.nova-hidden');
-    return body.length === 0;
-  }
-
-  var loading_started = 0;
-  var loading_timer = null;
-
-  function loadingPanel() {
-    uiFrame();
-    note_sig = '';
-
-    if (ui.hero && ui.hero.parent().length) {
-      loadingStop();
-      listHold().empty().append(skeleton(4));
-      refreshCollection();
-      var keep = (lockActive() && seek(ui_lock)) || seek(ui_focus);
-      if (keep) focusNode(keep, true);
-      return;
-    }
-
-    ui.hero_box.empty();
-    ui.hero = null;
-    ui.hero_kind = '';
-    ui.rows.empty();
-
-    if (!ui.load) {
-      loading_started = Date.now();
-      ui.load = $('<div class="nova-loading">' +
-        '<div class="nova-loading__title"></div>' +
-        '<div class="nova-loading__text"></div>' +
-        '<div class="nova-loading__bar"><div></div></div>' +
-        '</div>');
-      ui.load.find('.nova-loading__title').text(text('nova_loading_title', 'nova_skin_loading_title'));
-    }
-
-    listHold().empty().append(ui.load).append(skeleton(3));
-    loadingText();
-
-    clearInterval(loading_timer);
-    loading_timer = setInterval(loadingText, 1000);
-  }
-
-  function loadingText() {
-    if (!ui.load || !ui.load.parent().length) return loadingStop();
-    var seconds = Math.max(0, Math.round((Date.now() - loading_started) / 1000));
-    var line = text('nova_loading_start', 'nova_skin_loading_start') +
-      ' \u00b7 ' + seconds + text('nova_sec', 'nova_skin_sec');
-    ui.load.find('.nova-loading__text').text(line);
-    ui.load.find('.nova-loading__bar>div').css('width', Math.min(90, seconds * 7) + '%');
-  }
-
-  function loadingStop() {
-    clearInterval(loading_timer);
-    loading_timer = null;
-    ui.load = null;
-  }
-
-  function noteStamp(native) {
-    return [
-      native.node.find('.online-empty__title,.lumio-empty__title,.empty__title').first().text().trim(),
-      currentSourceKey(),
-      sourceTitle(),
-      (groups.sort || []).length,
-      movie ? movie.id : 0
-    ].join('|');
-  }
-
-  function notePanel(native) {
-    var mark = noteStamp(native);
-    var alive = ui.root && ui.root.parent().length && ui.list && ui.list.find('.nova-note').length;
-
-    if (alive && note_sig === mark) {
-      hostTimerStop(native);
-      return ui.list.find('.nova-note').first();
-    }
-
-    note_sig = mark;
-
-    uiFrame();
-    loadingStop();
-    lockRelease();
-    switchDone();
-    ui_open = '';
-    buildHero();
-    buildRows();
-
-    var note = $('<div class="nova-note"><div class="nova-note__main">' +
-      '<div class="nova-note__title"></div><div class="nova-note__text"></div>' +
-      '<div class="nova-note__actions"></div></div></div>');
-
-    var dead = currentSourceKey();
-    if (dead && movie) probeSave(movie.id, dead, 'empty', 0);
-
-    note.find('.nova-note__title').text(native.node.find('.online-empty__title,.lumio-empty__title,.empty__title').first().text().trim());
-    note.find('.nova-note__text').text(native.node.find('.online-empty__time,.lumio-empty__time,.empty__descr').first().text().trim());
-
-    var actions = note.find('.nova-note__actions');
-
-    var addAction = function (label, icon, run, keep_hop) {
-      var button = $('<div class="nova-btn selector"></div>');
-      button.attr('data-nova-focus', 'note:' + actions.children().length);
-      if (icon) button.append(icon);
-      button.append($('<span></span>').text(label));
-      bind(button, function () {
-        if (!keep_hop) hopStop();
-        try { run(); } catch (e) {}
-      });
-      actions.append(button);
-      return button;
-    };
-
-    hopReset();
-    hopStop();
-    hostTimerStop(native);
-    if (dead) hop.tried[dead] = true;
-
-    var next = (groups.sort || []).length > 1 ? nextSource() : null;
-    var auto = !!next && autoSwitchOn();
-
-    if (next) {
-      addAction(text('nova_try_source', 'nova_skin_try_source')
-        .replace('{name}', splitSourceName(next.title).name || next.title), ICON.play, function () {
-        chooseSource(next);
-      });
-    }
-
-    if ((groups.sort || []).length > 1) {
-      addAction(text('nova_all_sources', 'nova_skin_all_sources'), ICON.chevron, function () {
-        uiToggle('source');
-      }, true);
-    }
-
-    addAction(text('nova_retry', 'nova_skin_retry'), ICON.refresh, function () {
-      var comp = componentNow();
-      if (reloadable(comp)) {
-        signature = '';
-        listHold().empty().append(skeleton(4));
-        keepAlive(function () {
-          if (typeof comp.reset === 'function') comp.reset();
-          if (typeof comp.find === 'function') comp.find();
-        });
-        return;
-      }
-      try { Lampa.Activity.replace(); } catch (e) {}
-    });
-
-    if (auto) {
-      var tic = 6;
-      var slot = note.find('.nova-note__text');
-      var name = splitSourceName(next.title).name || next.title;
-      var render = function () {
-        slot.text(text('nova_auto_next', 'nova_skin_auto_next')
-          .replace('{sec}', tic).replace('{name}', name));
-      };
-
-      render();
-      hop_timer = setInterval(function () {
-        if (!ui.root || !ui.root.parent().length || !slot.parent().length) return hopStop();
-        if (ui_open === 'source') return;
-        tic--;
-        render();
-        if (tic > 0) return;
-        hopStop();
-        chooseSource(next);
-      }, 1000);
-    } else if (!next && (groups.sort || []).length > 1) {
-      note.find('.nova-note__text').text(text('nova_dead_all', 'nova_skin_dead_all'));
-    }
-
-    var search = root.find('.filter--search').first();
-    if (search.length) {
-      var clarify = $('<div class="nova-btn selector"></div>');
-      clarify.attr('data-nova-focus', 'note:clarify');
-      clarify.append(ICON.search).append($('<span></span>').text(text('nova_clarify', 'nova_skin_clarify')));
-      bind(clarify, function () {
-        try { search.trigger('hover:enter'); } catch (e) {}
-      });
-      actions.append(clarify);
-    }
-
-    stopCardWatchers();
-    ui.list.empty().append(note);
-    refreshCollection();
-
-    var first = actions.find('.selector').first();
-    var wanted = seek(ui_focus);
-    if (!wanted || !$.contains(ui.root[0], wanted[0])) wanted = null;
-    if (!wanted && first.length) wanted = first;
-    if (!wanted) wanted = ui.rows.find('.nova-chip').first();
-    if (wanted && wanted.length) {
-      ui_focus = wanted.attr('data-nova-focus') || '';
-      focusNode(wanted, true);
-    }
-    return note;
-  }
-
-  function showPage(start, focus) {
-    lockRelease();
-    ui_open = '';
-    ui_focus = '';
-    ui_page = start;
-    ui_page_focus = typeof focus === 'number' ? focus : start;
-    redraw();
-  }
-
-  function stamp() {
-    return [
-      items.length,
-      nav ? 'nav' : 'files',
-      sourceTitle(),
-      groups.season ? groups.season.subtitle : '',
-      groups.voice ? groups.voice.subtitle : '',
-      extrasStamp(),
-      viewMode(),
-      ui_open,
-      ui_page,
-      ui_all_sources ? 1 : 0,
-      items.length ? items[0].title : '',
-      items.length ? items[0].quality : '',
-      items.length && items[0].meta ? items[0].meta.join(',') : '',
-      items.filter(function (i) { return isSeen(i); }).length
-    ].join('|');
-  }
-
-  function draw() {
-    if (!enabled() || busy) return;
-
-    var found = scope();
-    if (!found) return;
-
-    root = found.root;
-    host = found.body[0];
-    movie = found.movie;
-    patchHost(componentNow());
-    var liveFilter = activeFilter(root);
-    if (liveFilter) filter = liveFilter;
-    else if (filter) {
-      try {
-        var fr = filter.render && filter.render();
-        if (!fr || !fr.length || !$.contains(root[0], fr[0])) filter = null;
-      } catch (e) { filter = null; }
-    }
-    groups = readGroups(filter);
-    extras = readExtras();
-
-    var native = nativeState();
-    if (native) {
-      busy = true;
-      knownRemember();
-      root.addClass('nova-lumio-scope nova-lumio-chips');
-      native.node.addClass('nova-hidden');
-      items = [];
-      signature = '';
-      if (native.kind === 'loading') {
-        if (pendingLive() && ui.list && ui.list.find('.nova-skeleton').length) {
-          busy = false;
-          return;
-        }
-        loadingPanel();
-      } else notePanel(native);
-      busy = false;
-      return;
-    }
-
-    var list = collect();
-    if (!list.length) {
-      if (blank()) {
-        busy = true;
-        root.addClass('nova-lumio-scope nova-lumio-chips');
-        items = [];
-        signature = '';
-        loadingPanel();
-        busy = false;
-      }
-      return;
-    }
-
-    var files = list.filter(function (item) { return !item.folder; });
-    nav = files.length === 0;
-    serial = !!(movie.name || movie.number_of_seasons) && !nav;
-
-    items = list;
-    var mark = stamp();
-
-    if (signature === mark && ui.list && ui.list.children().length && !ui.list.find('.nova-skeleton,.nova-loading,.nova-note').length) return;
-
-    busy = true;
-    signature = mark;
-    note_sig = '';
-    knownRemember();
-
-    hopStop();
-    hopReset();
-    loadingStop();
-    root.addClass('nova-lumio-scope nova-lumio-chips');
-    uiFrame();
-
-    if (!nav) {
-      var current = null;
-      (groups.sort || []).forEach(function (entry) {
-        if (entry.selected) current = entry;
-      });
-      var key = current ? (current.source || current.title) : '';
-      if (key) {
-        probeSave(movie.id, key, 'ok', files.length);
-        var best = '';
-        files.forEach(function (item) {
-          var label = shortQuality(item.quality);
-          if ((QUALITY_RANK[label] || 0) > (QUALITY_RANK[best] || 0)) best = label;
-        });
-        rememberQuality(key, best);
-      }
-    }
-
-    hideHost();
-    list.forEach(function (item) {
-      item.origin.removeClass('selector');
-    });
-
-    var compact = !serial && !nav && list.length > 1;
-    var grid = !nav && list.length > 0 && viewMode() === 'grid';
-    if (grid) ui.list.addClass('nova__list--grid');
-    else ui.list.removeClass('nova__list--grid');
-
-    var paged = !nav && list.length > JUMP_FROM;
-    var start = 0;
-    var end = list.length - 1;
-
-    if (paged) {
-      var all = pages(list.length);
-      var page;
-      if (ui_page < 0 || ui_page >= list.length) {
-        var resume = pickResume(list);
-        page = pageAt(all, resume ? resume.index : 0);
-      } else page = pageAt(all, ui_page);
-      ui_page = page.start;
-      start = page.start;
-      end = page.end;
-    } else ui_page = 0;
-
-    stopCardWatchers();
-    ui.list.empty();
-    list.forEach(function (item) {
-      if (paged && (item.index < start || item.index > end)) {
-        item.card = null;
-        return;
-      }
-      ui.list.append(buildCard(item, compact && !grid, grid));
-    });
-    listFree();
-
-    var button = buildHero();
-    buildRows();
-
-    var locked = lockActive();
-    var fallback = false;
-    if (ui_page_focus >= 0) {
-      var wanted = list[ui_page_focus];
-      if (wanted && wanted.card) fallback = wanted.card;
-      ui_page_focus = -1;
-    }
-    if (!fallback && ui_open) {
-      var entry = dropEntry();
-      if (entry) fallback = $(entry);
-    }
-    if (!fallback && button && button.length && !locked && !ui_open) fallback = button;
-    if (!fallback) fallback = ui.list.find('.nova-card').first();
-
-    restoreFocus(fallback);
-    if (locked) lockRelease();
-    switchDone();
-    busy = false;
-    relayout();
-    probeSchedule();
-  }
-
-  function relayout() {
-    try {
-      if (!Lampa.Layer || typeof Lampa.Layer.update !== 'function') return;
-      var current = Lampa.Activity.active();
-      if (!current || !current.activity) return;
-      var target = current.activity.render();
-      Lampa.Layer.update(target);
-      setTimeout(function () {
-        try { Lampa.Layer.update(target); } catch (e) {}
-      }, 120);
-    } catch (e) {}
-  }
-
-  function redraw() {
-    signature = '';
-    note_sig = '';
-    stopCardWatchers();
-    if (ui.list) ui.list.empty();
-    draw();
-  }
-
-  var timer = null;
-  var observer = null;
-  var observed = null;
-
-  function activeNode() {
-    try {
-      var current = Lampa.Activity.active();
-      if (!current || !current.activity) return null;
-      return current.activity.render()[0] || null;
-    } catch (e) {
-      return null;
-    }
-  }
-
-  function scoped() {
-    return !!(root && root.hasClass('nova-lumio-scope'));
-  }
-
-  function schedule() {
-    if (busy) return;
-    clearTimeout(timer);
-    timer = setTimeout(draw, 60);
-  }
-
-  function scheduleNow() {
-    if (busy) return;
-    if (scoped()) return schedule();
-    clearTimeout(timer);
-    draw();
-    if (!scoped()) schedule();
-  }
-
-  function attach() {
-    if (!window.MutationObserver || !enabled()) return;
-    if (observer) observer.disconnect();
-
-    var target = activeNode();
-    if (!target) return;
-    observed = target;
-
-    observer = new MutationObserver(function (records) {
-      for (var i = 0; i < records.length; i++) {
-        var node = records[i].target;
-        if (node && node.nodeType === 1 && $(node).closest('.nova-lumio-root').length) continue;
-        if (pendingLive()) reattach();
-        return scheduleNow();
-      }
-    });
-    observer.observe(target, { childList: true, subtree: true });
-  }
-
-  function detach() {
-    if (observer) observer.disconnect();
-    observer = null;
-    observed = null;
-    stopCardWatchers();
-    afterPlayerStop();
-    hopStop();
-    probeStop();
-    clearTimeout(timer);
-    clearTimeout(switch_guard_timer);
-    lockStopWatch();
-    loadingStop();
-    forget();
-  }
-
-  function syncItemMark(item, grid) {
-    if (!item || item.soon || item.folder) return;
-
-    var line = item.origin ? item.origin.find('.time-line').first() : null;
-    if (line && line.length) item.line = line;
-
-    var percent = 0;
-    if (item.hash) {
-      try { percent = Lampa.Timeline.view(item.hash).percent || 0; } catch (e) { percent = 0; }
-    }
-    if (!percent && item.origin) {
-      var progBar = item.origin.find('.lumio-prestige__progress i').first();
-      if (progBar.length) {
-        var lumioRaw = (progBar.attr('style') || '').match(/([\d.]+)%/);
-        if (lumioRaw) percent = parseFloat(lumioRaw[1]) || 0;
-      }
-    }
-    if (!percent && item.line && item.line.length) {
-      var raw = (item.line.children('div').first().attr('style') || '').match(/([\d.]+)%/);
-      if (raw) percent = parseFloat(raw[1]) || 0;
-    }
-    if (percent > 0 && (!line || !line.length)) {
-      item.line = synthTimeLine(percent);
-    }
-    item.percent = percent;
-    if (item.origin && item.origin.find('.online-prestige__viewed,.nexus-progress--done').length) {
-      item.viewed = true;
-    } else if (percent >= SEEN_PERCENT) {
-      item.viewed = true;
-    }
-
-    var card = item.card;
-    if (!card || !card.length) return;
-
-    var box = card.find('.nova-card__line');
-    if (box.length && item.line && item.line.length) {
-      box.empty().append(item.line.clone());
-    }
-
-    if (isSeen(item)) {
-      if (grid) {
-        var thumb = card.find('.nova-card__thumb');
-        if (thumb.length && !thumb.find('.nova-card__viewed').length) {
-          thumb.append('<div class="nova-card__viewed">' + ICON.eye + '</div>');
-        }
-      } else {
-        var side = card.find('.nova-card__side');
-        if (side.length && !side.find('.nova-card__eye').length) {
-          side.append('<div class="nova-card__eye">' + ICON.eye + '</div>');
-        }
-      }
-    } else {
-      card.find('.nova-card__viewed,.nova-card__eye').remove();
-    }
-  }
-
-  function refreshMarks() {
-    if (!inSkin() || !items.length) return;
-    var grid = !!(ui.list && ui.list.hasClass('nova__list--grid'));
-
-    items.forEach(function (item) {
-      syncItemMark(item, grid);
-    });
-
-    var keep = last;
-    try { buildHero(); } catch (e) {}
-    if (keep && $.contains(document.body, keep) && shown(keep)) {
-      last = keep;
-      try {
-        var now = Lampa.Controller.enabled();
-        if (now && now.name === 'content') {
-          refreshCollection();
-          Lampa.Controller.collectionFocus(keep, host);
-        }
-      } catch (e) {}
-    } else keepFocus();
-    relayout();
-  }
-
-  var after_player = [];
-
-  function afterPlayerStop() {
-    after_player.forEach(function (id) { clearTimeout(id); });
-    after_player = [];
-    clearTimeout(soft_timer);
-  }
-
-  function refreshBurst() {
-    afterPlayerStop();
-    refreshMarks();
-    [80, 400, 1200].forEach(function (wait) {
-      after_player.push(setTimeout(refreshMarks, wait));
-    });
-  }
-
-  var soft_timer = null;
-
-  function refreshSoft() {
-    clearTimeout(soft_timer);
-    soft_timer = setTimeout(function () {
-      try {
-        if (Lampa.Player && typeof Lampa.Player.opened === 'function' && Lampa.Player.opened()) return;
-      } catch (e) {}
-      refreshMarks();
-    }, 250);
-  }
-
-  var outside = false;
-
-  function hookPlayer() {
-    try {
-      if (Lampa.Player && Lampa.Player.listener) {
-        Lampa.Player.listener.follow('destroy', function () {
-          outside = false;
-          refreshBurst();
-        });
-        Lampa.Player.listener.follow('external', function () {
-          outside = true;
-        });
-      }
-    } catch (e) {}
-
-    try {
-      if (Lampa.Timeline && Lampa.Timeline.listener && Lampa.Timeline.listener.follow) {
-        Lampa.Timeline.listener.follow('update', refreshSoft);
-      } else {
-        Lampa.Listener.follow('state:changed', function (e) {
-          if (e && e.target === 'timeline' && e.reason === 'update') refreshSoft();
-        });
-      }
-    } catch (e) {}
-
-    var back = function () {
-      try {
-        if (document.visibilityState && document.visibilityState !== 'visible') return;
-      } catch (e) {}
-      if (!outside) return;
-      outside = false;
-      refreshBurst();
-    };
-
-    try {
-      document.addEventListener('visibilitychange', back, false);
-      window.addEventListener('focus', back, false);
-    } catch (e) {}
-  }
-
-  function hookQuality() {
-    try {
-      if (!Lampa.Player || !Lampa.Player.listener) return;
-      Lampa.Player.listener.follow('start', function (data) {
-        try {
-          var want = parseInt(preferredQuality(), 10);
-          if (!want || !data || !data.quality || typeof data.quality !== 'object') return;
-          var keys = Object.keys(data.quality);
-          if (!keys.length) return;
-          var best = null;
-          var diff = Infinity;
-          for (var i = 0; i < keys.length; i++) {
-            var num = parseInt(keys[i], 10);
-            if (isNaN(num)) continue;
-            if (num <= want && (want - num) < diff) {
-              best = keys[i];
-              diff = want - num;
-            }
-          }
-          if (!best) {
-            best = keys.sort(function (a, b) { return parseInt(a, 10) - parseInt(b, 10); })[0];
-          }
-          if (best && data.quality[best]) data.url = data.quality[best];
-        } catch (e) {}
-      });
-    } catch (e) {}
-  }
-
-  function clearNovaCache() {
-    LOGO_MEM = {};
-    LOGO_WARM = {};
-    LOGO_BLIND = {};
-    save(LOGO_TONE_KEY, {});
-    save(LOGO_CACHE_KEY, {});
-    save(KNOWN_KEY, []);
-    try {
-      if (Lampa.Noty && typeof Lampa.Noty.show === 'function') {
-        Lampa.Noty.show(label('nova_lumio_cache_cleared'));
-      }
-    } catch (e) {}
-  }
-
-  function settings() {
-    try {
-      Lampa.SettingsApi.addComponent({
-        component: 'nova_skin_lumio',
-        icon: '<svg height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M18 1c.9 6.2 2.2 10.4 4.1 12.7C24 16 28 17.3 34 18c-6 .7-10 2-11.9 4.3C20.2 24.6 18.9 28.8 18 35c-.9-6.2-2.2-10.4-4.1-12.7C12 20 8 18.7 2 18c6-.7 10-2 11.9-4.3C15.8 11.4 17.1 7.2 18 1z" fill="white"/><circle cx="18" cy="18" r="3.6" fill="white"/></svg>',
-        name: 'Nova Skin (Lumio)'
-      });
-
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: { name: ENABLED_KEY, type: 'trigger', default: true },
-        field: {
-          name: label('nova_skin_set_enable'),
-          description: siblingInstalled()
-            ? label('nova_skin_set_enable_descr_alt')
-            : label('nova_skin_set_enable_descr')
-        },
-        onChange: function () { try { Lampa.Activity.replace(); } catch (e) {} }
-      });
-
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: { name: 'nova_lumio_hero', type: 'trigger', default: true },
-        field: {
-          name: label('nova_skin_set_hero'),
-          description: label('nova_skin_set_hero_descr')
-        },
-        onChange: function () { try { Lampa.Activity.replace(); } catch (e) {} }
-      });
-
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: { name: 'nova_lumio_hero_art', type: 'trigger', default: true },
-        field: {
-          name: label('nova_skin_set_hero_art'),
-          description: label('nova_skin_set_hero_art_descr')
-        },
-        onChange: function () { try { Lampa.Activity.replace(); } catch (e) {} }
-      });
-
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: {
-          name: 'nova_lumio_art_size',
-          type: 'select',
-          values: {
-            auto: label('nova_skin_art_auto'),
-            w780: label('nova_skin_art_780'),
-            w1280: label('nova_skin_art_1280'),
-            original: label('nova_skin_art_orig')
-          },
-          default: 'auto'
-        },
-        field: {
-          name: label('nova_skin_set_art_size'),
-          description: label('nova_skin_set_art_size_descr')
-        },
-        onChange: function () { try { Lampa.Activity.replace(); } catch (e) {} }
-      });
-
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: { name: 'nova_lumio_logo', type: 'trigger', default: true },
-        field: {
-          name: label('nova_skin_set_logo'),
-          description: label('nova_skin_set_logo_descr')
-        },
-        onChange: function () {
-          if (movie && ui.hero) heroLogo();
-        }
-      });
-
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: { name: 'nova_lumio_fullscreen', type: 'trigger', default: true },
-        field: {
-          name: label('nova_skin_set_full'),
-          description: label('nova_skin_set_full_descr')
-        },
-        onChange: function () { applyFullScreen(); }
-      });
-
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: { name: 'nova_lumio_fade', type: 'trigger', default: false },
-        field: {
-          name: label('nova_skin_set_fade'),
-          description: label('nova_skin_set_fade_descr')
-        },
-        onChange: function () { applyEdgeFade(); }
-      });
-
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: { name: 'nova_lumio_probe', type: 'trigger', default: false },
-        field: {
-          name: label('nova_skin_set_probe'),
-          description: label('nova_skin_set_probe_descr')
-        },
-        onChange: function () { redraw(); }
-      });
-
-      try {
-        Lampa.Settings.listener.follow('open', function (e) {
-          if (!e || e.name !== 'nova_skin_lumio' || !e.body) return;
-
-          var mode = probeHook();
-          var item = e.body.find('[data-name="nova_lumio_probe"]');
-          if (!item.length) return;
-
-          if (mode === 'disabled') {
-            item.addClass('hide');
+        return defs;
+    }
+
+    function fetchSource(net, url, page, resolve, reject) {
+        var p = page || 1;
+        if (url === 'kinocheck/trending' || url === 'kinocheck/latest') {
+            var kcType = url === 'kinocheck/trending' ? 'trending' : 'latest';
+            var kcUrl = KINOCHECK_API + '/' + kcType + '?language=' + getKinocheckLang() + '&page=' + p + '&limit=20';
+            net.silent(kcUrl, function (json) {
+                resolve(parseKinocheckList(json, p));
+            }, reject, false, {
+                timeout: 12000
+            });
             return;
-          }
-
-          item.removeClass('hide');
-
-          var descr = item.find('.settings-param__descr');
-          if (!descr.length) return;
-
-          if (mode === 'external') {
-            descr.text(label('nova_skin_set_probe_ext'));
-            item.css('opacity', '.6');
-          } else {
-            descr.text(label('nova_skin_set_probe_descr'));
-            item.css('opacity', '');
-          }
-        });
-      } catch (e) {}
-
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: { name: 'nova_lumio_auto_switch', type: 'trigger', default: true },
-        field: {
-          name: label('nova_skin_set_switch'),
-          description: label('nova_skin_set_switch_descr')
         }
-      });
 
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: {
-          name: 'nova_lumio_view',
-          type: 'select',
-          values: {
-            list: label('nova_skin_view_list'),
-            grid: label('nova_skin_view_grid')
-          },
-          default: 'list'
-        },
-        field: {
-          name: label('nova_skin_set_view'),
-          description: label('nova_skin_set_view_descr')
-        },
-        onChange: function () { redraw(); }
-      });
+        var path = '';
+        var withRegion = false;
+        var applyRating = false;
 
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: {
-          name: 'nova_lumio_quality',
-          type: 'select',
-          values: {
-            auto: label('nova_skin_set_quality_auto'),
-            2160: '4K',
-            1080: '1080p',
-            720: '720p',
-            480: '480p'
-          },
-          default: 'auto'
-        },
-        field: {
-          name: label('nova_skin_set_quality'),
-          description: label('nova_skin_set_quality_descr')
+        if (url === 'tmdb/trending') {
+            path = 'trending/all/week';
+            applyRating = true;
+        } else if (url === 'tmdb/upcoming') {
+            path = 'discover/movie?primary_release_date.gte=' + formatIsoDate(0) +
+                '&primary_release_date.lte=' + formatIsoDate(90) +
+                '&sort_by=popularity.desc&include_adult=false';
+            withRegion = true;
+        } else if (url === 'tmdb/future') {
+            path = 'discover/movie?primary_release_date.gte=' + formatIsoDate(91) +
+                '&primary_release_date.lte=' + formatIsoDate(450) +
+                '&sort_by=popularity.desc&include_adult=false';
+            withRegion = true;
+        } else if (url === 'tmdb/now_playing') {
+            path = 'movie/now_playing';
+            withRegion = true;
+            applyRating = true;
+        } else if (url === 'tmdb/popular') {
+            path = 'movie/popular';
+            applyRating = true;
+        } else if (url === 'tmdb/tv_new') {
+            path = 'discover/tv?first_air_date.gte=' + formatIsoDate(-30) +
+                '&sort_by=popularity.desc&vote_count.gte=5&include_adult=false';
+            applyRating = true;
+        } else if (url === 'tmdb/tv_popular') {
+            path = 'tv/popular';
+            applyRating = true;
+        } else if (url === 'tmdb/anime') {
+            path = 'discover/tv?with_genres=16&with_original_language=ja&sort_by=popularity.desc&include_adult=false';
+            applyRating = true;
+        } else if (url && url.indexOf('tmdb/genre/') === 0) {
+            var genreId = url.slice('tmdb/genre/'.length);
+            path = 'discover/movie?with_genres=' + encodeURIComponent(genreId) +
+                '&sort_by=popularity.desc&vote_count.gte=20&include_adult=false';
+            applyRating = true;
+        } else {
+            reject();
+            return;
         }
-      });
 
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: {
-          name: 'nova_lumio_focus_style',
-          type: 'select',
-          values: {
-            ring: label('nova_skin_set_focus_ring'),
-            fill: label('nova_skin_set_focus_fill')
-          },
-          default: 'ring'
-        },
-        field: {
-          name: label('nova_skin_set_focus'),
-          description: label('nova_skin_set_focus_descr')
-        },
-        onChange: function () { applyFocusStyle(); }
-      });
-
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: {
-          name: 'nova_lumio_lite',
-          type: 'select',
-          values: {
-            auto: label('nova_skin_lite_auto'),
-            on: label('nova_skin_lite_on'),
-            off: label('nova_skin_lite_off')
-          },
-          default: 'auto'
-        },
-        field: {
-          name: label('nova_skin_set_lite'),
-          description: label('nova_skin_set_lite_descr')
-        },
-        onChange: function () { applyLiteMode(); }
-      });
-
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: { name: 'nova_lumio_compact_mobile', type: 'trigger', default: true },
-        field: {
-          name: label('nova_skin_set_mobile'),
-          description: label('nova_skin_set_mobile_descr')
-        },
-        onChange: function () { applyCompactMobile(); }
-      });
-
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: { name: 'nova_lumio_clear_cache', type: 'button' },
-        field: {
-          name: label('nova_skin_set_clear_cache'),
-          description: label('nova_skin_set_clear_cache_descr')
-        },
-        onChange: function () { clearNovaCache(); }
-      });
-
-      Lampa.SettingsApi.addParam({
-        component: 'nova_skin_lumio',
-        param: { name: 'nova_lumio_about', type: 'static', default: true },
-        field: {
-          name: label('nova_skin_set_about'),
-          description: label('nova_lumio_set_about_descr')
-        }
-      });
-    } catch (e) {}
-  }
-
-  function hookLogo() {
-    try {
-      Lampa.Listener.follow('full', function (e) {
-        try {
-          if (!e || e.type !== 'complite' || !logoOn()) return;
-          var card = e.data && e.data.movie;
-          if (!card || !card.id) return;
-          logoFetch(card, function (path) {
-            if (path) logoWarm(path);
-          });
-        } catch (err) {}
-      });
-    } catch (err) {}
-  }
-
-  function start() {
-    settings();
-    hookLogo();
-    addCSS();
-    applyFocusStyle();
-    applyFullScreen();
-    applyEdgeFade();
-    applyLiteMode();
-    applyCompactMobile();
-    handWatch();
-    hookFilter();
-    hookScroll();
-    hookSelect();
-    hookController();
-    hookQuality();
-    hookPlayer();
-    hookReplace();
-    hookRequest();
-    hookXHR();
-
-    var lastW = 0;
-    var lastH = 0;
-    try {
-      lastW = window.innerWidth;
-      lastH = window.innerHeight;
-      var resizeTimer = null;
-      window.addEventListener('resize', function () {
-        clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(function () {
-          var nowW = window.innerWidth;
-          var nowH = window.innerHeight;
-          if ((lastW < 600) !== (nowW < 600) || (lastH > lastW) !== (nowH > nowW)) {
-            lastW = nowW;
-            lastH = nowH;
-            if (ui.rows && ui.rows.find('.nova-toolbar').length) {
-              fitToolbar(ui.rows.find('.nova-toolbar'));
+        net.silent(tmdbUrl(path, p, withRegion), function (json) {
+            if (json && json.results) {
+                resolve({
+                    page: json.page || p,
+                    total_pages: json.total_pages || 1,
+                    results: filterTmdbResults(json.results, applyRating)
+                });
+            } else {
+                reject();
             }
-          }
-        }, 120);
-      });
-    } catch (e) {}
+        }, reject, false, {
+            timeout: 12000
+        });
+    }
 
-    Lampa.Listener.follow('activity', function (e) {
-      if (e.type === 'start' || e.type === 'archive') {
-        detach();
-        aside = false;
-        if (pendingLive()) {
-          attach();
-          if (reattach()) return schedule();
-          switchDone();
-          forget();
+    function main(net, options, oncomplite, onerror) {
+        var opts = options || {};
+        var force = Boolean(opts.force);
+        var defs = getShelfDefs();
+        var cacheKey = [
+            getContentLang(),
+            getRegion(),
+            getFavGenre(),
+            getMinRating(),
+            isDedupEnabled() ? '1' : '0',
+            isHideWatchedEnabled() ? '1' : '0',
+            isShowFuture() ? '1' : '0',
+            isShowTv() ? '1' : '0',
+            isShowAnime() ? '1' : '0',
+            isShowKinocheck() ? '1' : '0'
+        ].join('|');
+
+        if (!force && shelf_cache[cacheKey] && (Date.now() - shelf_cache[cacheKey].ts) < SHELF_TTL_MS) {
+            oncomplite(shelf_cache[cacheKey].data);
+            return;
         }
-        attach();
-        draw();
 
-        setTimeout(function () {
-          attach();
-          draw();
-        }, 100);
-        setTimeout(function () {
-          attach();
-          draw();
-        }, 450);
-      }
-      if (e.type === 'destroy') {
-        if (pendingLive()) {
-          if (observer) observer.disconnect();
-          observer = null;
-          observed = null;
-          clearTimeout(timer);
-          lockStopWatch();
-          leaveGuard();
-          return;
+        if (!defs.length) {
+            onerror();
+            return;
         }
-        inplaceStop();
-        detach();
-      }
-    });
 
-    Lampa.Controller.listener.follow('toggle', function (e) {
-      if (e.name !== 'content') return;
-      var target = activeNode();
-      if (target && target !== observed) {
-        aside = false;
-        forget();
-        attach();
-        if (pendingLive()) {
-          if (reattach()) return schedule();
-          switchDone();
+        var req = net || new Lampa.Reguest();
+        var status = new Lampa.Status(defs.length);
+        var finished = false;
+        var guardTimer = null;
+
+        function finalize() {
+            if (finished) return;
+            finished = true;
+            if (guardTimer) {
+                clearTimeout(guardTimer);
+                guardTimer = null;
+            }
+            var raw = [];
+            for (var i = 0; i < defs.length; i++) {
+                var bucket = status.data[defs[i].name];
+                if (bucket && bucket.results && bucket.results.length) {
+                    raw.push(bucket);
+                }
+            }
+            if (raw.length) {
+                var finalData = processShelves(raw);
+                shelf_cache[cacheKey] = { ts: Date.now(), data: finalData };
+                oncomplite(finalData);
+            } else {
+                onerror();
+            }
         }
-        return scheduleNow();
-      }
-      schedule();
-    });
-  }
 
-  var LOGO_CSS = ".nova-lumio-root .nova-hero__title--logo>img.nova-logo--edge{-webkit-filter:drop-shadow(0 0 .02em rgba(255,255,255,.9)) drop-shadow(0 0 .06em rgba(255,255,255,.45)) drop-shadow(0 .04em .12em rgba(0,0,0,.5));filter:drop-shadow(0 0 .02em rgba(255,255,255,.9)) drop-shadow(0 0 .06em rgba(255,255,255,.45)) drop-shadow(0 .04em .12em rgba(0,0,0,.5))}";
+        status.onComplite = finalize;
+        guardTimer = setTimeout(finalize, 14000);
 
-  var LOGO_HOLD = '.nova-lumio-root .nova-loading,.nova-lumio-root .nova-note{width:100%;-webkit-box-flex:1;-webkit-flex:1 1 100%;-ms-flex:1 1 100%;flex:1 1 100%;min-width:0}'+
-    '.nova-lumio-root .nova-skeleton{width:100%;-webkit-box-flex:1;-webkit-flex:1 1 100%;-ms-flex:1 1 100%;flex:1 1 100%;min-width:0}'+
-    '.nova-lumio-root .nova-hero__title{min-height:2.3em}'+
-    '.nova-lumio-root .nova-hero__title--logo{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:end;-webkit-align-items:flex-end;-ms-flex-align:end;align-items:flex-end;min-height:2.3em}'+
-    '.nova-lumio-root .nova-hero__mark.nova-hero__title--logo{min-height:0}'+
-    '@media screen and (max-width:580px){.nova-lumio-root .nova-hero__title{min-height:2.1em}.nova-lumio-root .nova-hero__title--logo{min-height:2.1em}}'+
-    '.nova-lumio-root .nova-skeleton--grid{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;margin:0 -.45em}'+
-    '.nova-lumio-root .nova-skeleton--grid .nova-skeleton__row{display:block;width:25%;margin:0 0 1em 0;padding:0 .45em;background:none;-webkit-border-radius:0;border-radius:0}'+
-    '.nova-lumio-root .nova-skeleton--grid .nova-skeleton__thumb{width:100%;height:0;padding-top:56%;-webkit-border-radius:.5em;border-radius:.5em}'+
-    '.nova-lumio-root .nova-skeleton--grid .nova-skeleton__body{padding:.5em .1em 0 .1em}'+
-    '.nova-lumio-root .nova-skeleton--grid .nova-skeleton__line{height:.8em;margin-bottom:.4em}'+
-    '@media screen and (max-width:860px){.nova-lumio-root .nova-skeleton--grid .nova-skeleton__row{width:33.3333%}}'+
-    '@media screen and (max-width:580px){.nova-lumio-root .nova-skeleton--grid .nova-skeleton__row{width:50%}}';
+        function loadDef(def) {
+            var done = false;
+            fetchSource(req, def.url, 1, function (json) {
+                if (done || finished) return;
+                done = true;
+                json.title = def.customTitle || Lampa.Lang.translate(def.titleKey);
+                json.type = def.name;
+                json.url = def.url;
+                status.append(def.name, json);
+            }, function () {
+                if (done || finished) return;
+                done = true;
+                status.error(def.name);
+            });
+        }
 
-  var BADGE_CSS = [
-    '.nova-lumio-root .nova__list--grid .nova-card__num{padding:.45em 0 0 .5em;font-size:1em}',
-    '.nova-lumio-root .nova__list--grid .nova-card__side{top:.45em;right:.95em;text-align:right}',
-    '.nova-lumio-root .nova__list--grid .nova-card__num>span,.nova-lumio-root .nova__list--grid .nova-card__quality{display:inline-block;font-size:1em;font-weight:600;line-height:1.3;letter-spacing:.02em;padding:.1em .42em;-webkit-border-radius:.35em;border-radius:.35em;background:rgba(10,11,17,.62);-webkit-box-shadow:0 .12em .45em rgba(0,0,0,.4);box-shadow:0 .12em .45em rgba(0,0,0,.4);text-shadow:none;color:#fff}',
-    '.nova-lumio-root .nova__list--grid .nova-card__thumb:not(.nova-card__thumb--loaded) .nova-card__num>span,.nova-lumio-root .nova__list--grid .nova-card__thumb--fallback .nova-card__num>span{background:rgba(10,11,17,.62);padding:.1em .42em;-webkit-box-shadow:0 .12em .45em rgba(0,0,0,.4);box-shadow:0 .12em .45em rgba(0,0,0,.4)}'
-  ].join('');
+        for (var j = 0; j < defs.length; j++) {
+            loadDef(defs[j]);
+        }
+    }
 
-  var SKIN_CSS = ".nova{padding:0 0 3em 0}.nova *{-webkit-box-sizing:border-box;box-sizing:border-box}.nova-hero{position:relative;overflow:hidden;-webkit-border-radius:1.2em;border-radius:1.2em;margin-bottom:1.7em;background:rgba(255,255,255,.06);min-height:13em}.nova-hero--compact{min-height:0;margin-bottom:1.3em}.nova-hero--compact .nova-hero__body{padding:1.1em 1.4em;max-width:100%;min-height:5.2em;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-orient:vertical;-webkit-box-direction:normal;-webkit-flex-direction:column;-ms-flex-direction:column;flex-direction:column;-webkit-box-pack:center;-webkit-justify-content:center;-ms-flex-pack:center;justify-content:center}.nova-hero--compact .nova-hero__actions{margin:0}.nova-hero--compact .nova-btn--main{margin-bottom:0}.nova-hero--compact .nova-hero__season{margin:.6em 0 0 .2em;font-size:.95em;opacity:.55}.nova-hero--compact .nova-hero__progress{position:absolute;left:0;right:0;bottom:0;width:auto;height:.3em;margin:0;-webkit-border-radius:0;border-radius:0}.nova-hero--compact .nova-hero__shade{background:-webkit-linear-gradient(left,rgba(10,11,17,.88) 0%,rgba(10,11,17,.6) 45%,rgba(10,11,17,.15) 100%);background:linear-gradient(90deg,rgba(10,11,17,.88) 0%,rgba(10,11,17,.6) 45%,rgba(10,11,17,.15) 100%)}.nova-hero__bg{position:absolute;top:0;left:0;right:0;bottom:0}.nova-hero__bg img{display:block;width:100%;height:100%;-o-object-fit:cover;object-fit:cover;opacity:0;-webkit-transition:opacity .35s;transition:opacity .35s}.nova-hero__bg--loaded img{opacity:1}.nova-hero__shade{position:absolute;top:0;left:0;right:0;bottom:0;background:-webkit-linear-gradient(left,rgba(10,11,17,.9) 0%,rgba(10,11,17,.62) 32%,rgba(10,11,17,.2) 62%,rgba(10,11,17,0) 84%);background:linear-gradient(90deg,rgba(10,11,17,.9) 0%,rgba(10,11,17,.62) 32%,rgba(10,11,17,.2) 62%,rgba(10,11,17,0) 84%)}.nova-hero__body{position:relative;padding:2.2em;max-width:72%}.nova-hero__title{font-size:2.3em;font-weight:600;line-height:1.15;margin-bottom:.35em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.nova-hero__meta{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;font-size:1.1em;margin-bottom:.7em}.nova-hero__meta>*{margin:0 .7em .3em 0;opacity:.8}.nova-hero__meta>.nova-badge{opacity:1}.nova-hero__descr{font-size:1.05em;line-height:1.45;opacity:.65;margin-bottom:1.2em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.nova-hero__actions{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;min-width:0}.nova-hero__actions>.nova-btn{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;margin:0 .8em .4em 0}.nova-hero__hint{font-size:1em;line-height:1.5;opacity:.55;margin:0;padding:.1em .15em;overflow:hidden;white-space:nowrap;-o-text-overflow:ellipsis;text-overflow:ellipsis;min-width:0;-webkit-box-flex:1;-webkit-flex:1 1 14em;-ms-flex:1 1 14em;flex:1 1 14em}.nova-hero__progress{position:absolute;left:0;right:0;bottom:0;height:.3em;width:auto;-webkit-border-radius:0;border-radius:0;background:rgba(255,255,255,.2);margin:0;overflow:hidden}.nova-hero__progress .time-line{display:block !important;height:100%;margin:0;background:none}.nova-hero__progress .time-line>div{height:100%;background:#fff}.nova-badge{display:inline-block;padding:.2em .55em;-webkit-border-radius:.35em;border-radius:.35em;background:rgba(255,255,255,.18);font-size:.78em;font-weight:600;letter-spacing:.04em;line-height:1.4}.nova-btn{position:relative;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.7em 1.5em;-webkit-border-radius:2.4em;border-radius:2.4em;background:rgba(255,255,255,.12);font-size:1.15em;white-space:nowrap;margin:0 .8em .5em 0}.nova-btn>svg{width:1.15em;height:1.15em;margin-right:.6em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.nova-btn.focus{background:#fff;color:#000}.nova-btn--main{background:rgba(255,255,255,.82);color:#000}.nova-btn--main.focus{background:#fff;-webkit-box-shadow:0 .25em .9em rgba(0,0,0,.45);box-shadow:0 .25em .9em rgba(0,0,0,.45)}.nova-btn--ghost{background:rgba(255,255,255,.14);font-size:1.05em}.nova-section{margin-bottom:1.1em}.nova-section__title{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;font-size:.95em;letter-spacing:.12em;text-transform:uppercase;opacity:.5;margin-bottom:.7em}.nova-section__title:before{content:\"\";display:inline-block;width:.25em;height:1.1em;background:currentColor;margin-right:.6em;-webkit-border-radius:.2em;border-radius:.2em}.nova-section__body{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center}.nova-chip{position:relative;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.55em 1.1em;-webkit-border-radius:2em;border-radius:2em;background:rgba(255,255,255,.07);margin:0 .7em .7em 0;font-size:1.05em;white-space:nowrap;max-width:24em}.nova-chip.focus{background:#fff;color:#000}.nova-chip--active{background:rgba(255,255,255,.16);-webkit-box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5);box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5)}.nova-chip--active.focus{-webkit-box-shadow:0 .2em .7em rgba(0,0,0,.4);box-shadow:0 .2em .7em rgba(0,0,0,.4)}.nova-chip__idx{font-size:.85em;opacity:.45;margin-right:.55em}.nova-chip__badge{font-size:.7em;font-weight:600;padding:.2em .45em;-webkit-border-radius:.35em;border-radius:.35em;background:rgba(255,255,255,.2);margin-right:.6em;line-height:1.4}.nova-chip.focus .nova-chip__badge{background:rgba(0,0,0,.12)}.nova-chip--more{opacity:.75}.nova-chip__label{line-height:1.5;padding:.05em .1em;overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis;min-width:0}.nova-chip>svg{width:1em;height:1em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.nova-chip__label+svg{margin-left:.6em;opacity:.6}.nova-chip>svg:first-child{margin-right:.55em;opacity:.7}.nova-chip--source{font-size:1.15em;padding:.5em 1.1em}.nova-chip--ghost{opacity:.5}.nova-chip--busy .nova-chip__label{opacity:.5}.nova-chip__dot{width:.5em;height:.5em;-webkit-border-radius:50%;border-radius:50%;margin-left:.6em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;background:#4ade80}.nova-chip--checking{opacity:.55}.nova-chip--empty{opacity:.35}.nova-toolbar{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:nowrap;-ms-flex-wrap:nowrap;flex-wrap:nowrap;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;margin-bottom:1em;min-width:0;overflow:hidden}.nova-toolbar>*{margin-bottom:0;vertical-align:middle}.nova-toolbar .nova-chip{-webkit-flex-shrink:1;-ms-flex-negative:1;flex-shrink:1;min-width:4.5em;margin-bottom:0}.nova-toolbar__label{font-size:.95em;letter-spacing:.12em;text-transform:uppercase;opacity:.45;margin:0 .9em 0 0;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.nova-toolbar--tight{font-size:.95em}.nova-toolbar--tight .nova-toolbar__label{display:none}.nova-toolbar--tight .nova-chip{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;max-width:none;padding:.5em 1em;margin-right:.6em}.nova-toolbar--tighter{font-size:.85em}.nova-toolbar--tighter .nova-toolbar__label{display:none}.nova-toolbar--tighter .nova-chip{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;max-width:none;padding:.45em .85em;margin-right:.5em}.nova-toolbar--tighter .nova-chip__badge{margin-right:.4em}.nova-toolbar .nova-btn--main{margin:0 1.4em 0 0;font-size:1.1em;padding:.55em 1.3em}.nova-toolbar .nova-btn__label{max-width:18em;overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis;white-space:nowrap}.nova-card{position:relative;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.7em;-webkit-border-radius:.9em;border-radius:.9em;background:rgba(255,255,255,.05);margin-bottom:.7em}.nova-card.focus{background:#fff;color:#000}.nova-card__thumb{position:relative;width:10.5em;height:5.9em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;-webkit-border-radius:.5em;border-radius:.5em;overflow:hidden;background:rgba(0,0,0,.35)}.nova-card__thumb img{position:absolute;top:0;left:0;width:100%;height:100%;-o-object-fit:cover;object-fit:cover;opacity:0;-webkit-transition:opacity .3s;transition:opacity .3s}.nova-card__thumb--loaded img{opacity:1}.nova-card__num>span{display:inline-block;padding:.06em .38em;-webkit-border-radius:.35em;border-radius:.35em;background:rgba(10,11,17,.62);-webkit-box-shadow:0 .12em .45em rgba(0,0,0,.4);box-shadow:0 .12em .45em rgba(0,0,0,.4)}.nova-card__thumb:not(.nova-card__thumb--loaded) .nova-card__num>span,.nova-card__thumb--fallback .nova-card__num>span,.nova-card__thumb--poster .nova-card__num>span{padding:0;background:none;-webkit-box-shadow:none;box-shadow:none}.nova-card__num{position:absolute;top:0;left:0;right:0;bottom:0;display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;-ms-flex-pack:center;justify-content:center;font-size:1.7em;font-weight:600;color:#fff;text-shadow:0 .05em .2em rgba(0,0,0,.7)}.nova-card__thumb--loaded .nova-card__num{-webkit-box-pack:end;-webkit-justify-content:flex-end;-ms-flex-pack:end;justify-content:flex-end;-webkit-box-align:end;-webkit-align-items:flex-end;-ms-flex-align:end;align-items:flex-end;font-size:1.1em;padding:0 .5em .35em 0}.nova-card__thumb--fallback.nova-card__thumb--loaded img{opacity:.4}.nova-card__thumb--fallback.nova-card__thumb--loaded .nova-card__num{-webkit-box-pack:center;-webkit-justify-content:center;-ms-flex-pack:center;justify-content:center;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;font-size:1.7em;padding:0}.nova-card__viewed{position:absolute;top:.5em;left:.5em;width:.5em;height:.5em;-webkit-border-radius:50%;border-radius:50%;background:#fff;opacity:.85;-webkit-box-shadow:0 0 0 .16em rgba(0,0,0,.4);box-shadow:0 0 0 .16em rgba(0,0,0,.4)}.nova-card__line{position:absolute;left:0;right:0;bottom:0;height:.28em;background:rgba(0,0,0,.5)}.nova-card__line .time-line{display:block !important;height:100%;margin:0;background:none}.nova-card__line .time-line>div{height:100%;background:#fff}.nova-card__body{-webkit-box-flex:1;-webkit-flex-grow:1;-ms-flex-positive:1;flex-grow:1;padding:0 1.2em;min-width:1em;overflow:hidden}.nova-card__title{font-size:1.25em;line-height:1.4;margin-bottom:.3em;padding-bottom:.05em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical}.nova-card__meta{font-size:.95em;line-height:1.45;opacity:.6;padding-bottom:.05em;overflow:hidden;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical}.nova-card__meta .nova-dot{margin:0 .5em;opacity:.6}.nova-card__match{display:inline-block;margin-top:.4em;padding:.15em .6em;-webkit-border-radius:.35em;border-radius:.35em;background:rgba(126,217,150,.2);color:#8fe0a4;font-size:.82em;font-weight:600}.nova-card--match .nova-card__thumb{-webkit-box-shadow:inset 0 0 0 .13em rgba(126,217,150,.75);box-shadow:inset 0 0 0 .13em rgba(126,217,150,.75)}.nova-card__side{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;text-align:center;padding-right:.7em}.nova-card__time{font-size:.95em;opacity:.6;margin-top:.4em}.nova-card--nav .nova-card__body{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center}.nova-card--nav .nova-card__body{-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap}.nova-card--nav .nova-card__title{-webkit-box-flex:1;-webkit-flex-grow:1;-ms-flex-positive:1;flex-grow:1;margin-bottom:0}.nova-card--nav .nova-card__meta{width:100%;margin-top:.2em;font-size:.85em}.nova-card__go{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;opacity:.45;padding-left:1em}.nova-card__go>svg{width:1.2em;height:1.2em;-webkit-transform:rotate(-90deg);transform:rotate(-90deg)}.nova-card--slim{padding:.75em 1.1em}.nova-card--slim .nova-card__thumb{display:none}.nova-card--slim .nova-card__body{padding-left:0}.nova-card--slim .nova-card__title{font-size:1.2em;margin-bottom:0}.nova-card__line--body{position:static;height:.25em;margin-top:.55em;-webkit-border-radius:.2em;border-radius:.2em;background:rgba(255,255,255,.18)}.nova-card.focus .nova-card__line--body{background:rgba(0,0,0,.16)}.nova-card.focus .nova-card__line--body .time-line>div{background:#000}.nova-card--slim .nova-card__line{position:static;height:.25em;margin-top:.5em;-webkit-border-radius:.2em;border-radius:.2em;background:rgba(255,255,255,.16)}.nova-card--slim.focus .nova-card__line{background:rgba(0,0,0,.15)}.nova-card--slim.focus .nova-card__line .time-line>div{background:#000}.nova-list-group{font-size:.9em;letter-spacing:.12em;text-transform:uppercase;opacity:.45;margin:1.2em 0 .55em .2em}.nova-list-group:first-child{margin-top:0}.nova-card--file .nova-card__thumb{width:4.4em;height:4.4em}.nova-skeleton__row{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.7em;-webkit-border-radius:.9em;border-radius:.9em;background:rgba(255,255,255,.04);margin-bottom:.7em;-webkit-animation:novapulse 1.4s infinite;animation:novapulse 1.4s infinite}.nova-skeleton__thumb{width:10.5em;height:5.9em;-webkit-border-radius:.5em;border-radius:.5em;background:rgba(255,255,255,.08);-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.nova-skeleton__body{-webkit-box-flex:1;-webkit-flex-grow:1;-ms-flex-positive:1;flex-grow:1;padding-left:1.2em}.nova-skeleton__line{height:1em;-webkit-border-radius:.3em;border-radius:.3em;background:rgba(255,255,255,.08);margin-bottom:.7em}.nova-skeleton__line--short{width:35%;margin-bottom:0}@-webkit-keyframes novapulse{0%{opacity:.45}50%{opacity:1}100%{opacity:.45}}@keyframes novapulse{0%{opacity:.45}50%{opacity:1}100%{opacity:.45}}.nova-loading{padding:1.6em 1.8em;-webkit-border-radius:1em;border-radius:1em;background:rgba(255,255,255,.05);margin-bottom:1.2em}.nova-loading__title{font-size:1.4em;margin-bottom:.35em}.nova-loading__text{font-size:1.05em;opacity:.6;margin-bottom:1em}.nova-loading__bar{position:relative;height:.3em;-webkit-border-radius:.3em;border-radius:.3em;background:rgba(255,255,255,.14);overflow:hidden}.nova-loading__bar>div{height:100%;width:0;background:#fff;-webkit-transition:width .4s;transition:width .4s}.nova-note{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:2em;-webkit-border-radius:1em;border-radius:1em;background:rgba(255,255,255,.05)}.nova-note__main{-webkit-box-flex:1;-webkit-flex-grow:1;-ms-flex-positive:1;flex-grow:1;min-width:1em}.nova-note__text a{color:#fff;text-decoration:underline}.nova-note__text img{max-width:9em;height:auto;background:#fff;padding:.4em;-webkit-border-radius:.4em;border-radius:.4em;margin-top:.7em;opacity:1}.nova-note__text ul,.nova-note__text ol{margin:.5em 0;padding-left:1.2em}.nova-note__title{font-size:1.6em;margin-bottom:.4em;line-height:1.25}.nova-note__text{font-size:1.1em;color:rgba(255,255,255,.62);margin-bottom:1.3em;line-height:1.4}.nova-note__actions{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap}.nova-note__timer{font-weight:600}.nova-group{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.5em 1.1em;-webkit-border-radius:2em;border-radius:2em;background:rgba(255,255,255,.07);margin:0 .7em .7em 0;font-size:1.1em;white-space:nowrap}.nova-group.focus{background:#fff;color:#000}.nova-group--open{background:rgba(255,255,255,.2);-webkit-box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5);box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5)}.nova-group--open.focus{-webkit-box-shadow:0 .2em .7em rgba(0,0,0,.4);box-shadow:0 .2em .7em rgba(0,0,0,.4)}.nova-group__count{font-size:.78em;opacity:.55;margin-left:.6em}.nova-group__mark{width:.5em;height:.5em;-webkit-border-radius:50%;border-radius:50%;background:#fff;margin-right:.6em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.nova-drop{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;padding:.3em 0 0 1em;margin:0 0 .7em .3em;-webkit-box-shadow:inset .16em 0 0 rgba(255,255,255,.18);box-shadow:inset .16em 0 0 rgba(255,255,255,.18)}.nova__list--grid{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-flex-wrap:wrap;-ms-flex-wrap:wrap;flex-wrap:wrap;margin:0 -.45em}.nova__list--grid .nova-card{display:block;width:25%;margin:0 0 1em 0;padding:0 .45em;background:none}.nova__list--grid .nova-card.focus{background:none;color:inherit}.nova__list--grid .nova-card__thumb{width:100%;height:0;padding-top:56%}.nova__list--grid .nova-card--file .nova-card__thumb{width:100%;height:0;padding-top:56%}.nova__list--grid .nova-card.focus .nova-card__thumb{-webkit-box-shadow:0 0 0 .2em #fff;box-shadow:0 0 0 .2em #fff}.nova__list--grid .nova-card__body{padding:.5em .1em 0 .1em}.nova__list--grid .nova-card__title{font-size:.92em;line-height:1.3;margin-bottom:.15em;-webkit-line-clamp:2}.nova__list--grid .nova-card__meta{font-size:.78em;line-height:1.35;-webkit-line-clamp:2}.nova__list--grid .nova-card__meta .nova-dot{margin:0 .3em}.nova__list--grid .nova-card__match{margin-top:.25em;font-size:.72em;padding:.1em .45em}.nova__list--grid .nova-card__side{position:absolute;top:.5em;right:.9em;text-align:right}.nova__list--grid .nova-card__time{display:none}.nova__list--grid .nova-card__num{-webkit-box-pack:start;-webkit-justify-content:flex-start;-ms-flex-pack:start;justify-content:flex-start;-webkit-box-align:start;-webkit-align-items:flex-start;-ms-flex-align:start;align-items:flex-start;padding:.4em 0 0 .55em;font-size:1.05em}.nova-hero__season{font-size:.95em;opacity:.55;margin-top:.8em}@media screen and (max-width:860px){.nova__list--grid .nova-card{width:33.3333%}}@media screen and (max-width:580px){.nova__list--grid .nova-card{width:50%}.nova-hero__body{max-width:100%;padding:1.3em}.nova-hero__title{font-size:1.7em}.nova-hero__descr{display:none}.nova-hero__shade{background:-webkit-linear-gradient(top,rgba(10,11,17,0) 0%,rgba(10,11,17,.35) 42%,rgba(10,11,17,.86) 100%);background:linear-gradient(180deg,rgba(10,11,17,0) 0%,rgba(10,11,17,.35) 42%,rgba(10,11,17,.86) 100%)}.nova-card__thumb{width:7em;height:4.4em}.nova-chip{max-width:16em}}";
+    function full(net, params, oncomplite, onerror) {
+        var req = net || new Lampa.Reguest();
+        fetchSource(req, params.url, params.page, oncomplite, onerror);
+    }
 
-  var EXTRA_CSS = ".nova-lumio-root .nova-btn>svg{width:1.15em!important;height:1.15em!important;max-width:1.15em;max-height:1.15em;-webkit-box-flex:0;-webkit-flex:0 0 auto;-ms-flex:0 0 auto;flex:0 0 auto}.nova-lumio-root .nova-chip>svg{width:1em!important;height:1em!important;max-width:1em;max-height:1em;-webkit-box-flex:0;-webkit-flex:0 0 auto;-ms-flex:0 0 auto;flex:0 0 auto}.nova-lumio-root .nova-card__eye>svg{width:1.2em!important;height:1.2em!important}.nova-lumio-root .nova-card__viewed>svg{width:100%!important;height:100%!important}.nova-lumio-root .nova-btn__label{min-width:0;overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis}.nova-lumio-chips .explorer__files-head{display:none!important}.nova-lumio-scope .nova-hidden{display:none!important}.nova-lumio-scope .nova{padding-top:0}.nova-lumio-root .nova-card__line>.time-line{display:block!important;height:100%;margin:0;background:none}.nova-lumio-root .nova-card__line>.time-line>div{height:100%;background:#fff}.nova-lumio-root .nova-card__line--body>.time-line>div{background:rgba(255,255,255,.9)}.nova-lumio-root .nova-hero__progress .time-line{display:block!important;height:100%;margin:0;background:none}.nova-lumio-root .nova-hero__progress .time-line>div{height:100%;background:#fff}.nova-lumio-scope .explorer__files-body .scroll__body>*{display:none!important}.nova-lumio-scope .explorer__files-body .scroll__body>.nova-lumio-root{display:block!important}.nova-lumio-scope .lumio-prestige,.nova-lumio-scope .lumio-empty,.nova-lumio-scope .nexus-loader{display:none!important}.nova-lumio-scope .explorer__files-body .broadcast__scan{display:none!important}.nova-lumio-scope .explorer__files-head{display:none!important}.nova-lumio-switching .activity--active{-webkit-animation:none!important;animation:none!important;-webkit-transition:none!important;transition:none!important;-webkit-transform:none!important;transform:none!important}.nova-lumio-switching .activity:not(.activity--active){opacity:0!important}.nova-lumio-switching .explorer__left,.nova-lumio-switching .explorer__files{-webkit-transition:none!important;transition:none!important;-webkit-animation:none!important;animation:none!important}.nova-lumio-root .nova-toolbar .nova-chip{-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;max-width:none}.nova-lumio-root .nova-toolbar--clip .nova-chip{-webkit-flex-shrink:1;-ms-flex-negative:1;flex-shrink:1;min-width:4.5em}.nova-lumio-root .nova-toolbar--clip .nova-chip__label{overflow:hidden;-o-text-overflow:ellipsis;text-overflow:ellipsis;min-width:0}.nova-lumio-root .nova-hero__title,.nova-lumio-root .nova-hero__meta,.nova-lumio-root .nova-hero__descr,.nova-lumio-root .nova-hero__hint,.nova-lumio-root .nova-hero__season{text-shadow:0 .06em .5em rgba(0,0,0,.8)}.nova-lumio-root .nova-hero__descr{opacity:.8}.nova-lumio-root .nova-hero__title--logo{display:block;overflow:visible;-webkit-line-clamp:none;-webkit-box-orient:horizontal;padding:.08em 0 .06em;margin-bottom:.5em;line-height:1}.nova-lumio-root .nova-hero__title--logo>img{display:block;max-height:2.1em;max-width:70%;width:auto;height:auto;-o-object-fit:contain;object-fit:contain;image-rendering:-webkit-optimize-contrast;-webkit-filter:drop-shadow(0 .04em .12em rgba(0,0,0,.55));filter:drop-shadow(0 .04em .12em rgba(0,0,0,.55))}.nova-lumio-root .nova-hero__title--logo>img.nova-logo--invert{-webkit-filter:invert(1) brightness(1.1) drop-shadow(0 .04em .12em rgba(0,0,0,.5));filter:invert(1) brightness(1.1) drop-shadow(0 .04em .12em rgba(0,0,0,.5))}.nova-lumio-root .nova-hero__title--logo>img.nova-logo--glow{-webkit-filter:drop-shadow(0 0 .03em rgba(255,255,255,.5)) drop-shadow(0 0 .07em rgba(255,255,255,.35));filter:drop-shadow(0 0 .03em rgba(255,255,255,.5)) drop-shadow(0 0 .07em rgba(255,255,255,.35))}@media screen and (max-width:580px){.nova-lumio-root .nova-hero__title--logo>img{max-height:1.9em;max-width:80%}}.nova-lumio-root .nova-chip--checking{opacity:.55}.nova-lumio-root .nova-chip--checking .nova-chip__label{opacity:.6}@media screen and (max-width:900px){.nova-lumio-root .nova-hero__hint{-webkit-flex:1 0 100%;-ms-flex:1 0 100%;flex:1 0 100%;margin:.3em 0 0 .15em;white-space:normal}}@media screen and (max-width:580px){.nova-lumio-root .nova-card__side{display:block!important;text-align:center;padding-right:.2em;max-width:6em;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0}.nova-lumio-root .nova-card__quality{font-size:.66em;padding:.15em .4em}.nova-lumio-root .nova-card__time{font-size:.78em;margin-top:.3em;display:block}.nova-lumio-root .nova__list--grid .nova-card__side{position:absolute;top:.4em;right:.6em;max-width:none}.nova-lumio-root .nova__list--grid .nova-card__time{display:none}}" +
-     ".nova-lumio-root .nova-card__go{margin-left:auto;padding-right:.5em;-webkit-align-self:center;-ms-flex-item-align:center;align-self:center}" +
-     ".nova-lumio-root .nova__list--grid .nova-card__go{display:none}" +
-     ".nova-lumio-root .nova-card--nav .nova-card__thumb--poster{width:4.7em;height:7em;background:rgba(0,0,0,.5)}" +
-     ".nova-lumio-root .nova-card--nav .nova-card__thumb--poster img{-o-object-fit:contain;object-fit:contain}" +
-     ".nova-lumio-root .nova__list--grid .nova-card--nav .nova-card__thumb--poster{width:100%;height:auto;padding-top:150%}" +
-     "@media screen and (max-width:580px){.nova-lumio-root .nova-card--nav .nova-card__thumb--poster{width:3.7em;height:5.5em}}";
+    function getVideoCacheKey(card) {
+        return (isCardTv(card) ? 'tv' : 'movie') + ':' + card.id + ':' + getContentLang() + ':' + (isOnlyTrailersEnabled() ? 't' : 'a');
+    }
 
-  var FOCUS_CSS = [
-    'body.nova-lumio-focus-ring .nova-lumio-root .nova-btn.focus,body.nova-lumio-focus-ring .nova-lumio-root .nova-chip.focus,body.nova-lumio-focus-ring .nova-lumio-root .nova-card.focus,body.nova-lumio-focus-ring .nova-lumio-root .nova-group.focus{background:rgba(255,255,255,.16)!important;color:#fff!important;-webkit-box-shadow:inset 0 0 0 .12em #fff!important;box-shadow:inset 0 0 0 .12em #fff!important}',
-    'body.nova-lumio-focus-ring .nova-lumio-root .nova-btn--main{background:rgba(255,255,255,.16);color:#fff;-webkit-box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5);box-shadow:inset 0 0 0 .1em rgba(255,255,255,.5)}',
-    'body.nova-lumio-focus-ring .nova-lumio-root .nova-chip.focus .nova-chip__badge{background:rgba(255,255,255,.2)!important;color:#fff!important}',
-    'body.nova-lumio-focus-ring .nova-lumio-root .nova-card.focus .nova-card__line--body{background:rgba(255,255,255,.2)!important}',
-    'body.nova-lumio-focus-ring .nova-lumio-root .nova-card.focus .nova-card__line--body .time-line>div{background:#fff!important}',
-    'body.nova-lumio-focus-ring .nova-lumio-root .nova-card--slim.focus .nova-card__line{background:rgba(255,255,255,.2)!important}',
-    'body.nova-lumio-focus-ring .nova-lumio-root .nova-card--slim.focus .nova-card__line .time-line>div{background:#fff!important}',
-    'body.nova-lumio-focus-ring .nova__list--grid .nova-card.focus{background:none!important;color:inherit!important;-webkit-box-shadow:none!important;box-shadow:none!important}',
-    'body.nova-lumio-focus-ring .nova__list--grid .nova-card.focus .nova-card__thumb{-webkit-box-shadow:0 0 0 .12em #fff!important;box-shadow:0 0 0 .12em #fff!important}',
-    'body.nova-lumio-focus-ring .nova-lumio-root .nova-chip--active.focus,body.nova-lumio-focus-ring .nova-lumio-root .nova-group--open.focus{-webkit-box-shadow:inset 0 0 0 .12em #fff!important;box-shadow:inset 0 0 0 .12em #fff!important}'
-  ].join('');
+    function getCachedVideos(card) {
+        if (!card || !card.id) return null;
+        var key = getVideoCacheKey(card);
+        return Object.prototype.hasOwnProperty.call(video_cache, key) ? video_cache[key] : null;
+    }
 
-  var CARD_CSS = [
-    '.nova-lumio-root .nova-card__viewed{top:auto;bottom:.55em;left:.55em;width:1.15em;height:1.15em;-webkit-border-radius:0;border-radius:0;background:none;opacity:.8;-webkit-box-shadow:none;box-shadow:none}',
-    '.nova-lumio-root .nova-card__viewed>svg{display:block;width:100%;height:100%;-webkit-filter:drop-shadow(0 0 .2em rgba(0,0,0,.9));filter:drop-shadow(0 0 .2em rgba(0,0,0,.9))}',
-    '.nova-lumio-root .nova-card--soon{opacity:.45}',
-    '.nova-lumio-root .nova-card--soon .nova-card__side{max-width:8em;min-width:0;padding-right:.35em;overflow:hidden}',
-    '.nova-lumio-root .nova-card--soon .nova-card__time{white-space:normal;overflow-wrap:break-word;word-wrap:break-word;word-break:break-word;line-height:1.25;max-width:100%}',
-    '@media screen and (max-width:580px){.nova-lumio-root .nova-card--soon .nova-card__side{max-width:6em;padding-right:.1em}.nova-lumio-root .nova-card--soon .nova-card__time{font-size:.72em}}',
-    '@media screen and (max-width:420px){.nova-lumio-root .nova-card--soon .nova-card__side{max-width:5em}.nova-lumio-root .nova-card--soon .nova-card__time{font-size:.68em}}',
-    '.nova-lumio-root .nova-card__eye{display:block;margin-top:.4em;opacity:.5}',
-    '.nova-lumio-root .nova-card__eye>svg{display:block;width:1.2em;height:1.2em;margin:0 auto}',
-    '.nova-lumio-root .nova-card.focus .nova-card__eye{opacity:.65}',
-    'body.nova-lumio-focus-ring .nova-lumio-root .nova-card.focus .nova-card__eye{opacity:.75!important}'
-  ].join('');
+    function abortVideoRequest(req) {
+        if (!req) return;
+        for (var k in inflight_videos) {
+            if (Object.prototype.hasOwnProperty.call(inflight_videos, k) && inflight_videos[k].req === req) {
+                var entry = inflight_videos[k];
+                if (entry.timer) clearTimeout(entry.timer);
+                delete inflight_videos[k];
+                if (prefetch_key === k) prefetch_key = null;
+            }
+        }
+        if (req.clear) req.clear();
+    }
 
-  var MARK_CSS = [
-    '.nova-lumio-root .nova-hero__mark{display:-webkit-box;display:-webkit-flex;display:-ms-flexbox;display:flex;-webkit-box-align:center;-webkit-align-items:center;-ms-flex-align:center;align-items:center;-webkit-flex-shrink:0;-ms-flex-negative:0;flex-shrink:0;min-width:0;max-width:40%;margin:0 1.2em .4em 0;font-size:1.2em;font-weight:600;line-height:1.25;overflow:hidden;white-space:nowrap;-o-text-overflow:ellipsis;text-overflow:ellipsis}',
-    '.nova-lumio-root .nova-hero__mark:empty{display:none}',
-    '.nova-lumio-root .nova-hero__mark.nova-hero__title--logo{display:block;overflow:visible;padding:.08em 0 .06em;margin-bottom:.4em;line-height:1}',
-    '.nova-lumio-root .nova-hero__mark>img{max-height:1.75em!important;max-width:100%!important;width:auto;height:auto}',
-    '@media screen and (max-width:900px){.nova-lumio-root .nova-hero__mark{max-width:55%;font-size:1.05em}}',
-    '@media screen and (max-width:580px){.nova-lumio-root .nova-hero__mark{-webkit-box-ordinal-group:2;-webkit-order:1;-ms-flex-order:1;order:1;max-width:100%;margin-right:0}.nova-lumio-root .nova-hero__mark>img{max-height:1.5em!important}}'
-  ].join('');
+    function videos(net, card, oncomplite, onerror, isPrefetchCall) {
+        var req = net || new Lampa.Reguest();
+        var isTv = isCardTv(card);
+        var tmdbType = isTv ? 'tv' : 'movie';
+        var lang = getContentLang();
+        var cacheKey = getVideoCacheKey(card);
 
-  var FULL_CSS = [
-    'body.nova-lumio-full .nova-lumio-scope .explorer__left{display:none!important}',
-    'body.nova-lumio-full .nova-lumio-scope .explorer__files{width:100%!important;left:0!important}'
-  ].join('');
+        if (Object.prototype.hasOwnProperty.call(video_cache, cacheKey)) {
+            oncomplite({ results: video_cache[cacheKey] });
+            return;
+        }
 
-  var FADE_MASK = '-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 10%,#000 90%,transparent 100%),linear-gradient(180deg,transparent 0,#000 14%,#000 86%,transparent 100%);mask-image:linear-gradient(90deg,transparent 0,#000 10%,#000 90%,transparent 100%),linear-gradient(180deg,transparent 0,#000 14%,#000 86%,transparent 100%);-webkit-mask-composite:source-in;mask-composite:intersect;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-size:100% 100%;mask-size:100% 100%';
+        if (inflight_videos[cacheKey]) {
+            if (!isPrefetchCall) inflight_videos[cacheKey].hasForeground = true;
+            inflight_videos[cacheKey].waiters.push({ ok: oncomplite, err: onerror });
+            return;
+        }
 
-  var FADE_CSS = [
-    'body.nova-lumio-fade .nova-lumio-root .nova-hero{background:transparent;-webkit-border-radius:0;border-radius:0}',
-    'body.nova-lumio-fade .nova-lumio-root .nova-hero__progress{left:2.2em;right:2.2em;bottom:1.5em;width:auto;-webkit-border-radius:.3em;border-radius:.3em}',
-    'body.nova-lumio-fade .nova-lumio-root .nova-hero--compact .nova-hero__progress{left:1.4em;right:1.4em;bottom:.9em}',
-    '@media screen and (max-width:580px){body.nova-lumio-fade .nova-lumio-root .nova-hero__progress{left:1.3em;right:1.3em;bottom:1em}}',
-    'body.nova-lumio-fade .nova-lumio-root .nova-hero__season{margin-bottom:.6em}',
-    'body.nova-lumio-fade .nova-lumio-root .nova-hero--compact .nova-hero__season{margin-bottom:1em}',
-    '@media screen and (max-width:580px){body.nova-lumio-fade .nova-lumio-root .nova-hero__season{margin-bottom:.9em}}',
-    'body.nova-lumio-fade .nova-lumio-root .nova-hero__bg{' + FADE_MASK + '}',
-    'body.nova-lumio-fade .nova-lumio-root .nova-hero__shade{' + FADE_MASK + '}'
-  ].join('');
+        var entry = {
+            waiters: [{ ok: oncomplite, err: onerror }],
+            hasForeground: !isPrefetchCall,
+            req: req,
+            timer: null
+        };
+        inflight_videos[cacheKey] = entry;
 
-  var PLATFORM_CSS = [
-    '.nova-lumio-root .nova-btn,.nova-lumio-root .nova-chip,.nova-lumio-root .nova-card,.nova-lumio-root .nova-group{cursor:pointer}',
-    '@media (hover:hover) and (pointer:fine){.nova-lumio-root .nova-btn:hover,.nova-lumio-root .nova-chip:hover,.nova-lumio-root .nova-card:hover,.nova-lumio-root .nova-group:hover{background:#2a2d36}}',
-    '@media (hover:none) and (pointer:coarse){body.nova-lumio-compact .nova-lumio-root .nova-btn,body.nova-lumio-compact .nova-lumio-root .nova-chip,body.nova-lumio-compact .nova-lumio-root .nova-group{min-height:2.75em}body.nova-lumio-compact .nova-lumio-root .nova-toolbar{overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:.25em}body.nova-lumio-compact .nova-lumio-root .nova-card{padding:.85em}}',
-    '@media screen and (max-width:680px){body.nova-lumio-compact .nova-lumio-root .nova-hero{min-height:9.5em;margin-bottom:1.1em}body.nova-lumio-compact .nova-lumio-root .nova-hero__body{padding:1.1em}body.nova-lumio-compact .nova-lumio-root .nova-toolbar{overflow-x:auto;-webkit-overflow-scrolling:touch}}'
-  ].join('');
+        function settle(isErr, list) {
+            if (inflight_videos[cacheKey] !== entry) return;
+            if (entry.timer) clearTimeout(entry.timer);
+            delete inflight_videos[cacheKey];
+            if (!isErr) {
+                var safe = filterVideoTypes(list || []);
+                lruSet(video_cache, video_cache_keys, VIDEO_CACHE_LIMIT, cacheKey, safe);
+                for (var i = 0; i < entry.waiters.length; i++) {
+                    if (entry.waiters[i].ok) entry.waiters[i].ok({ results: safe });
+                }
+            } else {
+                for (var j = 0; j < entry.waiters.length; j++) {
+                    if (entry.waiters[j].err) entry.waiters[j].err();
+                }
+            }
+        }
 
-  var LITE_CSS = [
-    'body.nova-lumio-lite .nova-lumio-root .nova-skeleton__row{-webkit-animation:none!important;animation:none!important;opacity:.7}',
-    'body.nova-lumio-lite .nova-lumio-root .nova-hero__title,body.nova-lumio-lite .nova-lumio-root .nova-hero__meta,body.nova-lumio-lite .nova-lumio-root .nova-hero__descr,body.nova-lumio-lite .nova-lumio-root .nova-hero__hint,body.nova-lumio-lite .nova-lumio-root .nova-hero__season,body.nova-lumio-lite .nova-lumio-root .nova-card__num{text-shadow:none!important}',
-    'body.nova-lumio-lite .nova-lumio-root .nova-hero__title--logo>img,body.nova-lumio-lite .nova-lumio-root .nova-card__viewed>svg{-webkit-filter:none!important;filter:none!important}',
-    'body.nova-lumio-lite .nova-lumio-root .nova-btn,body.nova-lumio-lite .nova-lumio-root .nova-chip,body.nova-lumio-lite .nova-card,body.nova-lumio-lite .nova-group,body.nova-lumio-lite .nova-card__thumb{-webkit-box-shadow:none!important;box-shadow:none!important}',
-    'body.nova-lumio-lite .nova-lumio-root .nova-btn.focus,body.nova-lumio-lite .nova-lumio-root .nova-chip.focus,body.nova-lumio-lite .nova-lumio-root .nova-card.focus,body.nova-lumio-lite .nova-lumio-root .nova-group.focus{outline:2px solid #fff!important;outline-offset:-2px}',
-    'body.nova-lumio-lite .nova-lumio-root .nova-hero__bg,body.nova-lumio-lite .nova-lumio-root .nova-hero__shade{-webkit-mask-image:none!important;mask-image:none!important}'
-  ].join('');
+        entry.timer = setTimeout(function () {
+            settle(true);
+        }, INFLIGHT_TIMEOUT_MS);
 
-  if (typeof module !== 'undefined' && module.exports) {
-    module.exports = {
-      readCard: readCard,
-      extractBgUrl: extractBgUrl,
-      cardSelector: cardSelector,
-      liteMode: liteMode,
-      synthTimeLine: synthTimeLine,
-      syncItemMark: syncItemMark,
-      watchThumb: watchThumb,
-      watchNumber: watchNumber,
-      stopCardWatchers: stopCardWatchers,
-      cardWatchersCount: cardWatchersCount,
-      clearNovaCache: clearNovaCache,
-      nativeState: nativeState,
-      readExtras: readExtras,
-      chooseSource: chooseSource,
-      scopeMode: scopeMode,
-      isLumioActivity: isLumioActivity,
-      openLumioCardMenu: openLumioCardMenu,
-      longPress: longPress,
-      start: start
+        function fallbackKinocheck(isHardError) {
+            if (!card.id) {
+                settle(isHardError, []);
+                return;
+            }
+            var kcUrl = isTv
+                ? (KINOCHECK_BASE + '/shows?tmdb_id=' + card.id + '&language=' + getKinocheckLang())
+                : (KINOCHECK_API + '?tmdb_id=' + card.id + '&language=' + getKinocheckLang());
+            req.silent(kcUrl, function (kcJson) {
+                settle(false, parseKinocheckVideos(kcJson));
+            }, function () {
+                settle(isHardError, []);
+            }, false, {
+                timeout: 10000
+            });
+        }
+
+        var includeLangs = buildIncludeLangs(lang);
+        var url = Lampa.TMDB.api(
+            tmdbType + '/' + card.id + '/videos?language=' + lang +
+            '&include_video_language=' + includeLangs +
+            '&api_key=' + Lampa.TMDB.key()
+        );
+
+        req.silent(url, function (json) {
+            var list = [];
+            if (json && json.results && json.results.length) {
+                for (var i = 0; i < json.results.length; i++) {
+                    var r = json.results[i];
+                    if (r && r.key && (!r.site || r.site === 'YouTube')) {
+                        pushUniqueVideo(list, r);
+                    }
+                }
+            }
+            if (list.length) {
+                settle(false, list);
+            } else {
+                fallbackKinocheck(false);
+            }
+        }, function () {
+            fallbackKinocheck(true);
+        }, false, {
+            timeout: 10000
+        });
+    }
+
+    function localizeKinocheckTitle(net, card, onResult) {
+        if (!isLocalizeKcEnabled() || !card || !card.tmdb_id) return;
+        var lang = getContentLang();
+        if (lang === 'en' || lang === 'de') return;
+        var tmdbType = card.media_type === 'tv' ? 'tv' : 'movie';
+        var tKey = tmdbType + ':' + card.tmdb_id + ':' + lang;
+        if (Object.prototype.hasOwnProperty.call(title_cache, tKey)) {
+            if (title_cache[tKey]) onResult(title_cache[tKey]);
+            return;
+        }
+        var url = tmdbUrl(tmdbType + '/' + card.tmdb_id, 0, false);
+        net.silent(url, function (json) {
+            var localized = json ? (json.title || json.name || '') : '';
+            lruSet(title_cache, title_cache_keys, TITLE_CACHE_LIMIT, tKey, localized);
+            if (localized) onResult(localized);
+        }, function () {}, false, {
+            timeout: 8000
+        });
+    }
+
+    function pickBestVideo(results, overrideMode, overrideLang) {
+        if (!results || !results.length) return null;
+        var lang = overrideLang ? normalizeLangCode(overrideLang) : getContentLang();
+        var mode = overrideMode || getLangMode();
+        var langList = mode === 'strict' ? [lang] : [lang, 'uk', 'ru', 'en', 'de', 'pl'];
+        var priorities = [];
+        for (var k = 0; k < langList.length; k++) {
+            if (langList[k] && priorities.indexOf(langList[k]) === -1) priorities.push(langList[k]);
+        }
+        var types = ['Trailer', 'Teaser', null];
+        var officialPrefs = [true, false];
+        var t, p, o, i, v;
+
+        function match(vItem, targetLang, targetType, targetOfficial) {
+            var vLang = vItem.iso_639_1 ? String(vItem.iso_639_1).toLowerCase() : '';
+            var vOfficial = Boolean(vItem.official);
+            return vLang === targetLang && (!targetType || vItem.type === targetType) && vOfficial === targetOfficial;
+        }
+
+        if (mode === 'type_first') {
+            for (t = 0; t < types.length; t++) {
+                for (p = 0; p < priorities.length; p++) {
+                    for (o = 0; o < officialPrefs.length; o++) {
+                        for (i = 0; i < results.length; i++) {
+                            v = results[i];
+                            if (match(v, priorities[p], types[t], officialPrefs[o])) return v;
+                        }
+                    }
+                }
+            }
+            return results[0];
+        }
+
+        for (p = 0; p < priorities.length; p++) {
+            for (t = 0; t < types.length; t++) {
+                for (o = 0; o < officialPrefs.length; o++) {
+                    for (i = 0; i < results.length; i++) {
+                        v = results[i];
+                        if (match(v, priorities[p], types[t], officialPrefs[o])) return v;
+                    }
+                }
+            }
+        }
+
+        if (mode === 'strict') return null;
+        return results[0];
+    }
+
+    function scoreVideoRelevance(v, targetLang) {
+        if (!v) return -999;
+        var score = 0;
+        var vLang = v.iso_639_1 ? normalizeLangCode(v.iso_639_1) : '';
+        if (vLang === targetLang) score += 100;
+        else if (vLang === 'uk' || vLang === 'ru') score += 50;
+        else if (vLang === 'en') score += 30;
+        else if (vLang) score += 10;
+
+        if (v.type === 'Trailer') score += 40;
+        else if (v.type === 'Teaser') score += 20;
+
+        if (v.official) score += 15;
+        if (v.name && RE_STRONG_TRAILER.test(String(v.name))) score += 12;
+        if (isShortVideo(v)) score -= 120;
+        else if (isPromoOrJunkVideo(v)) score -= 40;
+        return score;
+    }
+
+    function sortVideosForPlaylist(results, best) {
+        var ordered = [];
+        var rest = [];
+        var i;
+        var targetLang = getContentLang();
+        if (!results || !results.length) return ordered;
+        if (best && best.key) ordered.push(best);
+        for (i = 0; i < results.length; i++) {
+            if (!best || results[i].key !== best.key) {
+                rest.push(results[i]);
+            }
+        }
+        rest.sort(function (a, b) {
+            return scoreVideoRelevance(b, targetLang) - scoreVideoRelevance(a, targetLang);
+        });
+        for (i = 0; i < rest.length && ordered.length < MAX_SINGLE_PLAYLIST; i++) {
+            ordered.push(rest[i]);
+        }
+        return ordered;
+    }
+
+    function cancelPrefetch() {
+        if (prefetch_timer) {
+            clearTimeout(prefetch_timer);
+            prefetch_timer = null;
+        }
+        if (prefetch_net) {
+            if (prefetch_key && inflight_videos[prefetch_key]) {
+                if (inflight_videos[prefetch_key].hasForeground) {
+                    prefetch_net = null;
+                    prefetch_key = null;
+                    return;
+                }
+                if (inflight_videos[prefetch_key].timer) {
+                    clearTimeout(inflight_videos[prefetch_key].timer);
+                }
+                delete inflight_videos[prefetch_key];
+            }
+            prefetch_net.clear();
+            prefetch_net = null;
+            prefetch_key = null;
+        }
+    }
+
+    function schedulePrefetch(card, onResult, onLocalizedTitle) {
+        cancelPrefetch();
+        if (!isPrefetchEnabled() || !card || !card.id) return;
+
+        if (card.is_kinocheck) {
+            if (!card.tmdb_id || !onLocalizedTitle) return;
+            prefetch_timer = setTimeout(function () {
+                prefetch_timer = null;
+                prefetch_net = new Lampa.Reguest();
+                prefetch_key = null;
+                localizeKinocheckTitle(prefetch_net, card, onLocalizedTitle);
+            }, PREFETCH_DELAY_MS);
+            return;
+        }
+
+        var cached = getCachedVideos(card);
+        if (cached !== null) {
+            onResult(cached);
+            return;
+        }
+        var cKey = getVideoCacheKey(card);
+        prefetch_timer = setTimeout(function () {
+            prefetch_timer = null;
+            prefetch_net = new Lampa.Reguest();
+            prefetch_key = cKey;
+            videos(prefetch_net, card, function (res) {
+                if (prefetch_key === cKey) prefetch_key = null;
+                onResult(res.results || []);
+            }, function () {
+                if (prefetch_key === cKey) prefetch_key = null;
+            }, true);
+        }, PREFETCH_DELAY_MS);
+    }
+
+    function buildMarathonPlaylist(cards, startIndex, onDone) {
+        var slice = (cards || []).slice(startIndex || 0, (startIndex || 0) + 12);
+        var activeReqs = [];
+        var aborted = false;
+
+        if (!slice.length) {
+            onDone([]);
+            return function () {};
+        }
+        var playlist = [];
+        var pending = 0;
+        var loopDone = false;
+        var finished = false;
+        var resultsByIdx = {};
+
+        function tryFinish() {
+            if (aborted || finished || !loopDone || pending > 0) return;
+            finished = true;
+            for (var i = 0; i < slice.length; i++) {
+                if (resultsByIdx[i]) playlist.push(resultsByIdx[i]);
+            }
+            onDone(playlist);
+        }
+
+        for (var i = 0; i < slice.length; i++) {
+            (function (idx, item) {
+                if (!item || !item.id) return;
+                if (item.is_kinocheck) {
+                    resultsByIdx[idx] = buildPlayerItem(item.youtube_id || item.id, item.title || item.name);
+                    return;
+                }
+                pending++;
+                var req = new Lampa.Reguest();
+                activeReqs.push(req);
+                videos(req, item, function (res) {
+                    var best = pickBestVideo(res.results || []);
+                    if (best && best.key) {
+                        resultsByIdx[idx] = buildPlayerItem(best.key, item.title || item.name);
+                    }
+                    pending--;
+                    tryFinish();
+                }, function () {
+                    pending--;
+                    tryFinish();
+                }, false);
+            })(i, slice[i]);
+        }
+        loopDone = true;
+        tryFinish();
+
+        return function cancelMarathon() {
+            aborted = true;
+            for (var r = 0; r < activeReqs.length; r++) {
+                abortVideoRequest(activeReqs[r]);
+            }
+            activeReqs = [];
+        };
+    }
+
+    var Api = {
+        main: main,
+        full: full,
+        videos: videos,
+        pickBestVideo: pickBestVideo,
+        sortVideosForPlaylist: sortVideosForPlaylist,
+        parseKinocheckList: parseKinocheckList,
+        parseKinocheckVideos: parseKinocheckVideos,
+        classifyKinocheckType: classifyKinocheckType,
+        filterVideoTypes: filterVideoTypes,
+        filterTmdbResults: filterTmdbResults,
+        buildIncludeLangs: buildIncludeLangs,
+        getContentLang: getContentLang,
+        getRegion: getRegion,
+        getKinocheckLang: getKinocheckLang,
+        getLangMode: getLangMode,
+        getShelfDefs: getShelfDefs,
+        processShelves: processShelves,
+        clearAllCaches: clearAllCaches,
+        getCacheStats: getCacheStats,
+        getCardUid: getCardUid,
+        getDedupKey: getDedupKey,
+        isWatched: isWatched,
+        markWatched: markWatched,
+        unmarkWatched: unmarkWatched,
+        cancelPrefetch: cancelPrefetch,
+        abortVideoRequest: abortVideoRequest,
+        storageBool: storageBool,
+        formatViews: formatViews,
+        formatReleaseLabel: formatReleaseLabel,
+        buildMarathonPlaylist: buildMarathonPlaylist,
+        isShortVideo: isShortVideo,
+        isPromoOrJunkVideo: isPromoOrJunkVideo,
+        scoreVideoRelevance: scoreVideoRelevance,
+        formatCubReactions: formatCubReactions,
+        fetchCubReactions: fetchCubReactions,
+        _hasInflight: function (key) { return Boolean(inflight_videos[key]); }
     };
-  }
 
-  if (window.appready) start();
-  else {
-    try {
-      Lampa.Listener.follow('app', function (e) {
-        if (e.type === 'ready') start();
-      });
-    } catch (e) {}
-  }
+    function isKinocheckType(type) {
+        return type === 'kinocheck_trending' || type === 'kinocheck_latest' || type === 'kinocheck';
+    }
+
+    function buildPlayerItem(id, titleText) {
+        return {
+            title: shortText(titleText || 'Trailer', 50),
+            id: id,
+            youtube: true,
+            url: 'https://www.youtube.com/watch?v=' + id,
+            icon: '<img class="size-youtube" src="https://img.youtube.com/vi/' + id + '/default.jpg" />',
+            template: 'selectbox_icon'
+        };
+    }
+
+    function formatVideoTitle(v, fallbackTitle) {
+        var meta = [];
+        if (v.iso_639_1) meta.push(String(v.iso_639_1).toUpperCase());
+        if (v.type) meta.push(String(v.type));
+        var prefix = meta.length ? ('[' + meta.join(' • ') + '] ') : '';
+        var star = v.official ? '★ ' : '';
+        return prefix + star + (v.name || fallbackTitle || 'Trailer');
+    }
+
+    function buildFullCardPayload(card) {
+        if (!card) return null;
+        var isKc = Boolean(card.is_kinocheck);
+        var cardId = isKc ? card.tmdb_id : card.id;
+        if (!cardId) return null;
+        var isTv = isCardTv(card);
+        return {
+            id: cardId,
+            method: isTv ? 'tv' : 'movie',
+            card: isKc
+                ? { id: cardId, title: card.title, name: card.title, media_type: isTv ? 'tv' : 'movie' }
+                : card
+        };
+    }
+
+    function openMoviePage(card) {
+        var info = buildFullCardPayload(card);
+        if (!info) return false;
+        Lampa.Activity.push({
+            url: '',
+            component: 'full',
+            id: info.id,
+            method: info.method,
+            card: info.card,
+            source: 'tmdb'
+        });
+        return true;
+    }
+
+    function addCardToWatchLater(card) {
+        var info = buildFullCardPayload(card);
+        if (!info || !Lampa.Favorite || typeof Lampa.Favorite.add !== 'function') return false;
+        try {
+            Lampa.Favorite.add('wath', info.card);
+            if (Lampa.Noty && Lampa.Noty.show) {
+                Lampa.Noty.show(Lampa.Lang.translate('ft_bookmarked'));
+            }
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function closeEndScreen(restorePrev) {
+        if (endScreenTimer) {
+            clearInterval(endScreenTimer);
+            endScreenTimer = null;
+        }
+        var prevCtrl = endScreenNode && endScreenNode._prevController ? endScreenNode._prevController : 'content';
+        if (endScreenNode) {
+            try { endScreenNode.remove(); } catch (e) {}
+            endScreenNode = null;
+        }
+        if (restorePrev && Lampa.Controller && Lampa.Controller.toggle) {
+            try { Lampa.Controller.toggle(prevCtrl); } catch (e) {}
+        }
+    }
+
+    function showEndScreen(ctx) {
+        if (!ctx || !ctx.card || !isEndScreenEnabled()) return;
+        closeEndScreen(false);
+
+        var card = ctx.card;
+        var nextCard = ctx.nextCard || null;
+        var allVideos = ctx.allVideos || [];
+        var prevCtrl = ctx.prevController || 'content';
+        var titleText = card.title || card.name || 'Trailer';
+        var yearStr = (card.release_date || card.first_air_date || '').slice(0, 4);
+        var vote = card.vote_average ? Number(card.vote_average) : 0;
+        var rateStr = (isFinite(vote) && vote >= 0.1) ? ('★ ' + vote.toFixed(1)) : '';
+        var typeStr = isCardTv(card) ? 'TV' : '';
+        var metaParts = [];
+        if (typeStr) metaParts.push(typeStr);
+        if (yearStr) metaParts.push(yearStr);
+        if (rateStr) metaParts.push(rateStr);
+
+        var bgUrl = '';
+        if (card.is_kinocheck) {
+            bgUrl = card.thumbnail || card.youtube_thumbnail || '';
+        } else if (card.backdrop_path && Lampa.Api && Lampa.Api.img) {
+            bgUrl = Lampa.Api.img(card.backdrop_path, 'w780');
+        }
+        var posterUrl = '';
+        if (!card.is_kinocheck && card.poster_path && Lampa.Api && Lampa.Api.img) {
+            posterUrl = Lampa.Api.img(card.poster_path, 'w300');
+        }
+
+        var isLite = storageField('light_version', false);
+        var overlay = $('<div class="ft-endscreen' + (isLite ? ' ft-endscreen--lite' : '') + '"></div>');
+        overlay._prevController = prevCtrl;
+
+        var safeBg = bgUrl ? String(bgUrl).replace(/['"()]/g, '') : '';
+        var bgHtml = safeBg ? ('<div class="ft-endscreen__bg" style="background-image:url(' + safeBg + ')"></div>') : '';
+        var posterHtml = posterUrl ? ('<div class="ft-endscreen__poster"><img src="' + String(posterUrl).replace(/"/g, '') + '"></div>') : '';
+        var overviewText = card.overview ? shortText(card.overview, 180) : '';
+
+        overlay.html(
+            bgHtml +
+            '<div class="ft-endscreen__shade"></div>' +
+            '<div class="ft-endscreen__box">' +
+                '<div class="ft-endscreen__head">' +
+                    posterHtml +
+                    '<div class="ft-endscreen__info">' +
+                        '<div class="ft-endscreen__eyebrow">' + Lampa.Lang.translate('ft_es_finished') + '</div>' +
+                        '<div class="ft-endscreen__title"></div>' +
+                        '<div class="ft-endscreen__meta"></div>' +
+                        '<div class="ft-endscreen__reactions"></div>' +
+                        (overviewText ? '<div class="ft-endscreen__descr"></div>' : '') +
+                    '</div>' +
+                '</div>' +
+                '<div class="ft-endscreen__countdown"></div>' +
+                '<div class="ft-endscreen__actions"></div>' +
+            '</div>'
+        );
+
+        overlay.find('.ft-endscreen__title').text(titleText);
+        if (metaParts.length) overlay.find('.ft-endscreen__meta').text(metaParts.join('  •  '));
+        if (overviewText) overlay.find('.ft-endscreen__descr').text(overviewText);
+
+        var reactBox = overlay.find('.ft-endscreen__reactions');
+        fetchCubReactions(null, card, function (reactions) {
+            if (!endScreenNode || endScreenNode !== overlay || !reactions || !reactions.length) return;
+            var parts = [];
+            for (var r = 0; r < reactions.length; r++) {
+                parts.push('<span class="ft-endscreen__react">' + reactions[r].icon + ' ' + formatViews(reactions[r].counter) + '</span>');
+            }
+            reactBox.html(parts.join(''));
+        });
+
+        var actionsBox = overlay.find('.ft-endscreen__actions');
+        var countdownBox = overlay.find('.ft-endscreen__countdown');
+
+        function stopCountdown() {
+            if (endScreenTimer) {
+                clearInterval(endScreenTimer);
+                endScreenTimer = null;
+            }
+            countdownBox.text('');
+        }
+
+        function addActionBtn(labelText, isPrimary, onPress) {
+            var btn = $('<div class="ft-endscreen__btn selector' + (isPrimary ? ' ft-endscreen__btn--primary' : '') + '"></div>');
+            btn.text(labelText);
+            btn.on('hover:enter click', function (e) {
+                if (e && e.stopPropagation) e.stopPropagation();
+                stopCountdown();
+                onPress();
+            });
+            btn.on('hover:focus', function () {
+                stopCountdown();
+            });
+            actionsBox.append(btn);
+            return btn;
+        }
+
+        var canOpenPage = Boolean(buildFullCardPayload(card));
+        if (canOpenPage) {
+            addActionBtn(
+                isCardTv(card) ? Lampa.Lang.translate('ft_es_open_tv') : Lampa.Lang.translate('ft_es_open_movie'),
+                true,
+                function () {
+                    closeEndScreen(false);
+                    openMoviePage(card);
+                }
+            );
+        }
+
+        if (nextCard && typeof ctx.onPlayNext === 'function') {
+            var nextTitle = shortText(nextCard.title || nextCard.name || '', 34);
+            var nextLabel = Lampa.Lang.translate('ft_es_next') + (nextTitle ? (': ' + nextTitle) : '');
+            addActionBtn(nextLabel, !canOpenPage, function () {
+                closeEndScreen(true);
+                ctx.onPlayNext(nextCard);
+            });
+        }
+
+        if (typeof ctx.onReplay === 'function') {
+            addActionBtn(Lampa.Lang.translate('ft_es_replay'), false, function () {
+                closeEndScreen(true);
+                ctx.onReplay();
+            });
+        }
+
+        if (allVideos.length > 1 && typeof ctx.onChooseVideos === 'function') {
+            addActionBtn(Lampa.Lang.translate('ft_es_more_videos') + ' (' + allVideos.length + ')', false, function () {
+                closeEndScreen(true);
+                ctx.onChooseVideos();
+            });
+        }
+
+        if (canOpenPage && Lampa.Favorite && typeof Lampa.Favorite.add === 'function') {
+            addActionBtn(Lampa.Lang.translate('ft_es_bookmark'), false, function () {
+                addCardToWatchLater(card);
+            });
+        }
+
+        addActionBtn(Lampa.Lang.translate('ft_es_close'), false, function () {
+            closeEndScreen(true);
+        });
+
+        $('body').append(overlay);
+        endScreenNode = overlay;
+
+        var mode = getEndScreenMode();
+        var autoSecs = mode === 'auto_5' ? 5 : (mode === 'auto_8' ? 8 : 0);
+        if (autoSecs > 0 && nextCard && typeof ctx.onPlayNext === 'function') {
+            var left = autoSecs;
+            var updateCd = function () {
+                countdownBox.text(Lampa.Lang.translate('ft_es_auto_next').replace('{sec}', left));
+            };
+            updateCd();
+            endScreenTimer = setInterval(function () {
+                left--;
+                if (left <= 0) {
+                    stopCountdown();
+                    closeEndScreen(true);
+                    ctx.onPlayNext(nextCard);
+                } else {
+                    updateCd();
+                }
+            }, 1000);
+        }
+
+        if (Lampa.Controller && Lampa.Controller.add) {
+            Lampa.Controller.add('ft_endscreen', {
+                toggle: function () {
+                    Lampa.Controller.collectionSet(overlay);
+                    Lampa.Controller.collectionFocus(actionsBox.find('.selector')[0] || false, overlay);
+                },
+                left: function () {
+                    stopCountdown();
+                    Navigator.move('left');
+                },
+                right: function () {
+                    stopCountdown();
+                    Navigator.move('right');
+                },
+                up: function () {
+                    stopCountdown();
+                    Navigator.move('up');
+                },
+                down: function () {
+                    stopCountdown();
+                    Navigator.move('down');
+                },
+                back: function () {
+                    closeEndScreen(true);
+                }
+            });
+            Lampa.Controller.toggle('ft_endscreen');
+        }
+    }
+
+    function bindPlayerEndScreen() {
+        if (!Lampa.Player || !Lampa.Player.listener || !Lampa.Player.listener.follow) return;
+
+        function triggerEndScreen(ctx) {
+            if (!ctx || ctx.handled) return;
+            ctx.handled = true;
+            activePlayback = null;
+            setTimeout(function () {
+                showEndScreen(ctx);
+            }, 180);
+        }
+
+        Lampa.Player.listener.follow('ended', function () {
+            if (!activePlayback || activePlayback.handled || activePlayback.isMarathon) return;
+            if (!isEndScreenEnabled()) return;
+            var ctx = activePlayback;
+            try {
+                if (Lampa.Player && typeof Lampa.Player.close === 'function') Lampa.Player.close();
+            } catch (e) {}
+            triggerEndScreen(ctx);
+        });
+
+        Lampa.Player.listener.follow('timeupdate', function (e) {
+            if (!activePlayback) return;
+            if (e && typeof e.current === 'number') activePlayback.lastTime = e.current;
+            if (e && typeof e.duration === 'number') activePlayback.lastDuration = e.duration;
+        });
+
+        Lampa.Player.listener.follow('destroy', function () {
+            if (!activePlayback) return;
+            var ctx = activePlayback;
+            if (ctx.handled) {
+                activePlayback = null;
+                return;
+            }
+            var nearEnd = ctx.lastDuration > 5 && ctx.lastTime >= (ctx.lastDuration - 3);
+            if (nearEnd && !ctx.isMarathon && isEndScreenEnabled()) {
+                triggerEndScreen(ctx);
+            } else {
+                activePlayback = null;
+            }
+        });
+    }
+
+    function playPreparedPlaylist(playlist, playbackCtx) {
+        if (!playlist || !playlist.length) return;
+        var appVer = Lampa.Manifest && Lampa.Manifest.app_digital ? Lampa.Manifest.app_digital : 0;
+        var forceYt = getPlayerMode() === 'youtube';
+
+        var prevCtrl = 'content';
+        try {
+            if (Lampa.Controller && Lampa.Controller.enabled) {
+                var en = Lampa.Controller.enabled();
+                if (en && en.name) prevCtrl = en.name;
+            }
+        } catch (e) {}
+
+        if (playbackCtx) {
+            playbackCtx.prevController = prevCtrl;
+            playbackCtx.startedAt = Date.now();
+            playbackCtx.lastTime = 0;
+            playbackCtx.lastDuration = 0;
+            playbackCtx.handled = false;
+            activePlayback = playbackCtx;
+        } else {
+            activePlayback = null;
+        }
+
+        if (!forceYt && appVer >= 183 && Lampa.Player && Lampa.Player.play) {
+            Lampa.Player.play(playlist[0]);
+            if (Lampa.Player.playlist) Lampa.Player.playlist(playlist);
+        } else if (Lampa.YouTube && Lampa.YouTube.play) {
+            Lampa.YouTube.play(playlist[0].id);
+        } else if (Lampa.Player && Lampa.Player.play) {
+            Lampa.Player.play(playlist[0]);
+            if (Lampa.Player.playlist) Lampa.Player.playlist(playlist);
+        }
+    }
+
+    function playVideoList(id, titleText, allVideos, playbackCtx) {
+        if (!id) return;
+        var label = titleText || 'Trailer';
+        var primary = buildPlayerItem(id, label);
+        var playlist = [primary];
+
+        if (!isEndScreenEnabled() && allVideos && allVideos.length > 1) {
+            playlist = [];
+            for (var i = 0; i < allVideos.length; i++) {
+                var v = allVideos[i];
+                if (!v || !v.key) continue;
+                var vLabel = v.key === id ? label : formatVideoTitle(v, label);
+                playlist.push(buildPlayerItem(v.key, vLabel));
+            }
+            if (!playlist.length) playlist.push(primary);
+        }
+        playPreparedPlaylist(playlist, playbackCtx || null);
+    }
+
+    function Trailer(data, params) {
+        var self = this;
+        var videoNet = new Lampa.Reguest();
+        var busy = false;
+        var destroyed = false;
+
+        this.updateLangBadge = function (list) {
+            if (destroyed || !this.card) return;
+            var badge = this.card.find('.ft-badge-lang');
+            if (!badge || !badge.length) return;
+            var targetLang = getContentLang();
+            var best = Api.pickBestVideo(list);
+            var extra = list && list.length > 1 ? (' +' + (list.length - 1)) : '';
+            if (best && best.iso_639_1) {
+                var bestLang = normalizeLangCode(best.iso_639_1);
+                var isExact = bestLang === targetLang;
+                badge.text(bestLang.toUpperCase() + extra)
+                    .addClass(isExact ? 'ft-badge-lang--ok' : 'ft-badge-lang--alt')
+                    .removeClass(isExact ? 'ft-badge-lang--none ft-badge-lang--alt' : 'ft-badge-lang--none ft-badge-lang--ok');
+            } else if (list && list.length) {
+                badge.text(String(list[0].iso_639_1 || 'YT').toUpperCase() + extra)
+                    .addClass('ft-badge-lang--alt')
+                    .removeClass('ft-badge-lang--none ft-badge-lang--ok');
+            } else {
+                badge.text('—')
+                    .addClass('ft-badge-lang--none')
+                    .removeClass('ft-badge-lang--ok ft-badge-lang--alt');
+            }
+        };
+
+        this.updateWatchedBadge = function () {
+            if (destroyed || !this.card) return;
+            var el = this.card.find('.ft-badge-watched');
+            if (isWatched(data)) el.addClass('ft-badge-watched--on');
+            else el.removeClass('ft-badge-watched--on');
+        };
+
+        this.build = function () {
+            this.card = Lampa.Template.get('free_trailer_card', {});
+            this.img = this.card.find('.card__img')[0];
+            this.is_kinocheck = isKinocheckType(params.type) || Boolean(data.is_kinocheck);
+            this.fallback_step = 0;
+
+            var isTv = isCardTv(data);
+            var typeBadge = this.card.find('.ft-badge-type');
+            var rateBadge = this.card.find('.ft-badge-rate');
+            var langBadge = this.card.find('.ft-badge-lang');
+
+            if (this.is_kinocheck) {
+                var pubYear = data.release_date ? data.release_date.slice(0, 4) : '';
+                var viewsStr = formatViews(data.views);
+                var kcDetail = pubYear && viewsStr ? (pubYear + ' • ' + viewsStr) : (pubYear || viewsStr || 'KinoCheck');
+                var kcLang = normalizeLangCode(data.lang_code || 'en');
+                var kcExact = kcLang === getContentLang();
+                this.card.find('.card__title').text(data.title || data.name || '');
+                this.card.find('.card__details').text(kcDetail);
+                typeBadge.text('KC');
+                rateBadge.remove();
+                langBadge.text(kcLang.toUpperCase()).addClass(kcExact ? 'ft-badge-lang--ok' : 'ft-badge-lang--alt');
+            } else {
+                var dateLabel = formatReleaseLabel(data.release_date || data.first_air_date || '');
+                var orig = data.original_title || data.original_name || '';
+                var detail = dateLabel && orig ? (dateLabel + ' - ' + orig) : (dateLabel || orig);
+                this.card.find('.card__title').text(data.title || data.name || '');
+                if (detail) this.card.find('.card__details').text(detail);
+                else this.card.find('.card__details').remove();
+
+                if (isTv) typeBadge.text('TV');
+                else typeBadge.remove();
+
+                var vote = data.vote_average ? Number(data.vote_average) : 0;
+                if (isFinite(vote) && vote >= 0.1) rateBadge.text(vote.toFixed(1));
+                else rateBadge.remove();
+
+                var cached = getCachedVideos(data);
+                if (cached !== null) this.updateLangBadge(cached);
+            }
+
+            this.updateWatchedBadge();
+        };
+
+        this.cardImgBackground = function (cardData) {
+            if (!storageField('background', true)) return '';
+            var isPoster = storageGet('background_type', 'complex') === 'poster' && window.innerWidth > 790;
+            if (this.is_kinocheck) {
+                return cardData.thumbnail || cardData.youtube_thumbnail || ('https://img.youtube.com/vi/' + cardData.id + '/hqdefault.jpg');
+            }
+            if (cardData.backdrop_path) {
+                return Lampa.Api.img(cardData.backdrop_path, isPoster ? 'original' : 'w500');
+            }
+            return '';
+        };
+
+        this.triggerImgFallback = function () {
+            if (!self.img || destroyed) return;
+            self.fallback_step++;
+            if (self.is_kinocheck) {
+                if (self.fallback_step === 1 && data.youtube_thumbnail && self.img.src !== data.youtube_thumbnail) {
+                    self.img.src = data.youtube_thumbnail;
+                    return;
+                }
+                if (self.fallback_step <= 2) {
+                    var hq = 'https://img.youtube.com/vi/' + data.id + '/hqdefault.jpg';
+                    if (self.img.src !== hq) {
+                        self.img.src = hq;
+                        return;
+                    }
+                }
+            } else {
+                if (self.fallback_step === 1 && data.poster_path) {
+                    var poster = Lampa.Api.img(data.poster_path, 'w500');
+                    if (self.img.src !== poster) {
+                        self.img.src = poster;
+                        return;
+                    }
+                }
+            }
+            self.img.onerror = function () {};
+            self.img.onload = function () {
+                if (self.card) self.card.addClass('card--loaded');
+            };
+            self.img.src = './img/img_broken.svg';
+        };
+
+        this.image = function () {
+            this.img.onload = function () {
+                if (destroyed || !self.img) return;
+                if (self.is_kinocheck && self.img.naturalWidth === 120 && self.img.naturalHeight === 90 && self.fallback_step < 2) {
+                    self.triggerImgFallback();
+                    return;
+                }
+                if (self.card) self.card.addClass('card--loaded');
+            };
+            this.img.onerror = function () {
+                self.triggerImgFallback();
+            };
+        };
+
+        this.play = function (id, titleText, allVideos) {
+            if (destroyed || !id) return;
+            markWatched(data);
+            this.updateWatchedBadge();
+            var nextCard = (params && typeof params.getNextCard === 'function') ? params.getNextCard(data) : null;
+            var playbackCtx = {
+                card: data,
+                videoId: id,
+                title: titleText || data.title || data.name,
+                allVideos: allVideos || [],
+                nextCard: nextCard,
+                isMarathon: false,
+                onPlayNext: (params && typeof params.onPlayCard === 'function') ? params.onPlayCard : null,
+                onReplay: function () {
+                    self.play(id, titleText, allVideos);
+                },
+                onChooseVideos: function () {
+                    self.openContextMenu();
+                }
+            };
+            playVideoList(id, titleText || data.title || data.name, allVideos, playbackCtx);
+        };
+
+        this.toggleWatched = function () {
+            if (isWatched(data)) unmarkWatched(data);
+            else markWatched(data);
+            this.updateWatchedBadge();
+        };
+
+        this.openCard = function () {
+            if (destroyed) return;
+            var cardId = this.is_kinocheck ? data.tmdb_id : data.id;
+            if (!cardId) return;
+            var isTv = isCardTv(data);
+            var payload = this.is_kinocheck
+                ? { id: cardId, title: data.title, name: data.title, media_type: isTv ? 'tv' : 'movie' }
+                : data;
+            Lampa.Activity.push({
+                url: '',
+                component: 'full',
+                id: cardId,
+                method: isTv ? 'tv' : 'movie',
+                card: payload,
+                source: 'tmdb'
+            });
+        };
+
+        this.showNoTrailerActions = function (allVideos) {
+            if (destroyed) return;
+            var items = [{
+                title: Lampa.Lang.translate('ft_view'),
+                view: true
+            }];
+            if (allVideos && allVideos.length) {
+                items.push({
+                    title: Lampa.Lang.translate('ft_other_langs'),
+                    separator: true
+                });
+                for (var i = 0; i < allVideos.length; i++) {
+                    var v = allVideos[i];
+                    items.push({
+                        title: formatVideoTitle(v, data.title || data.name),
+                        id: v.key,
+                        video: v
+                    });
+                }
+            }
+            if (Lampa.Search) {
+                items.push({
+                    title: Lampa.Lang.translate('search'),
+                    search: true
+                });
+            }
+            Lampa.Select.show({
+                title: Lampa.Lang.translate('ft_no_trailers'),
+                items: items,
+                onSelect: function (item) {
+                    Lampa.Controller.toggle('content');
+                    if (item.view) self.openCard();
+                    else if (item.search) Lampa.Search.open({ input: data.title || data.name });
+                    else if (item.id) {
+                        var ordered = Api.sortVideosForPlaylist(allVideos, item.video || { key: item.id });
+                        self.play(item.id, item.title, ordered);
+                    }
+                },
+                onBack: function () {
+                    Lampa.Controller.toggle('content');
+                }
+            });
+        };
+
+        this.handleEnter = function () {
+            if (destroyed || busy) return;
+            if (self.is_kinocheck) {
+                self.play(data.id, data.title);
+                return;
+            }
+            var cached = getCachedVideos(data);
+            if (cached !== null) {
+                self.updateLangBadge(cached);
+                var bestCached = Api.pickBestVideo(cached);
+                if (bestCached && bestCached.key) {
+                    self.play(bestCached.key, data.title || data.name, Api.sortVideosForPlaylist(cached, bestCached));
+                } else {
+                    self.showNoTrailerActions(cached);
+                }
+                return;
+            }
+            busy = true;
+            Lampa.Loading.start(function () {
+                busy = false;
+                abortVideoRequest(videoNet);
+                Lampa.Loading.stop();
+            });
+            Api.videos(videoNet, data, function (res) {
+                busy = false;
+                if (destroyed) return;
+                Lampa.Loading.stop();
+                var all = res.results || [];
+                self.updateLangBadge(all);
+                var video = Api.pickBestVideo(all);
+                if (video && video.key) {
+                    var ordered = Api.sortVideosForPlaylist(all, video);
+                    self.play(video.key, data.title || data.name, ordered);
+                } else {
+                    self.showNoTrailerActions(all);
+                }
+            }, function () {
+                busy = false;
+                if (destroyed) return;
+                Lampa.Loading.stop();
+                self.showNoTrailerActions([]);
+            }, false);
+        };
+
+        this.openContextMenu = function () {
+            if (destroyed || busy) return;
+            var watchedLabel = isWatched(data) ? Lampa.Lang.translate('ft_unmark_watched') : Lampa.Lang.translate('ft_mark_watched');
+
+            if (self.is_kinocheck) {
+                var kcItems = [{
+                    title: Lampa.Lang.translate('ft_play'),
+                    play: true
+                }];
+                if (params.onMarathon) {
+                    kcItems.push({
+                        title: Lampa.Lang.translate('ft_marathon_from'),
+                        marathon: true
+                    });
+                }
+                if (data.tmdb_id) {
+                    kcItems.push({
+                        title: Lampa.Lang.translate('ft_view'),
+                        view: true
+                    });
+                }
+                if (data.tmdb_id && Lampa.Favorite && typeof Lampa.Favorite.add === 'function') {
+                    kcItems.push({
+                        title: Lampa.Lang.translate('ft_es_bookmark'),
+                        bookmark: true
+                    });
+                }
+                kcItems.push({
+                    title: watchedLabel,
+                    toggleWatched: true
+                });
+                if (Lampa.Search) {
+                    kcItems.push({
+                        title: Lampa.Lang.translate('search'),
+                        search: true
+                    });
+                }
+                Lampa.Select.show({
+                    title: Lampa.Lang.translate('title_action'),
+                    items: kcItems,
+                    onSelect: function (item) {
+                        Lampa.Controller.toggle('content');
+                        if (item.play) self.play(data.id, data.title);
+                        else if (item.marathon && params.onMarathon) params.onMarathon(data);
+                        else if (item.view) self.openCard();
+                        else if (item.bookmark) addCardToWatchLater(data);
+                        else if (item.toggleWatched) self.toggleWatched();
+                        else if (item.search) Lampa.Search.open({ input: data.title || data.name });
+                    },
+                    onBack: function () {
+                        Lampa.Controller.toggle('content');
+                    }
+                });
+                return;
+            }
+
+            function renderMenu(all) {
+                var items = [{
+                    title: Lampa.Lang.translate('ft_view'),
+                    view: true
+                }];
+                if (params.onMarathon) {
+                    items.push({
+                        title: Lampa.Lang.translate('ft_marathon_from'),
+                        marathon: true
+                    });
+                }
+                if (Lampa.Favorite && typeof Lampa.Favorite.add === 'function') {
+                    items.push({
+                        title: Lampa.Lang.translate('ft_es_bookmark'),
+                        bookmark: true
+                    });
+                }
+                items.push({
+                    title: watchedLabel,
+                    toggleWatched: true
+                });
+                if (all.length) {
+                    items.push({
+                        title: getMenuTitle(),
+                        separator: true
+                    });
+                    var sorted = Api.sortVideosForPlaylist(all, Api.pickBestVideo(all));
+                    for (var i = 0; i < sorted.length; i++) {
+                        var v = sorted[i];
+                        items.push({
+                            title: formatVideoTitle(v, data.title || data.name),
+                            id: v.key,
+                            video: v
+                        });
+                    }
+                } else if (Lampa.Search) {
+                    items.push({
+                        title: Lampa.Lang.translate('search'),
+                        search: true
+                    });
+                }
+                Lampa.Select.show({
+                    title: Lampa.Lang.translate('title_action'),
+                    items: items,
+                    onSelect: function (item) {
+                        Lampa.Controller.toggle('content');
+                        if (item.view) {
+                            self.openCard();
+                        } else if (item.marathon && params.onMarathon) {
+                            params.onMarathon(data);
+                        } else if (item.bookmark) {
+                            addCardToWatchLater(data);
+                        } else if (item.toggleWatched) {
+                            self.toggleWatched();
+                        } else if (item.search) {
+                            Lampa.Search.open({ input: data.title || data.name });
+                        } else if (item.id) {
+                            var ordered = Api.sortVideosForPlaylist(all, item.video || { key: item.id });
+                            self.play(item.id, item.title, ordered);
+                        }
+                    },
+                    onBack: function () {
+                        Lampa.Controller.toggle('content');
+                    }
+                });
+            }
+
+            var cached = getCachedVideos(data);
+            if (cached !== null) {
+                self.updateLangBadge(cached);
+                renderMenu(cached);
+                return;
+            }
+
+            busy = true;
+            Lampa.Loading.start(function () {
+                busy = false;
+                abortVideoRequest(videoNet);
+                Lampa.Loading.stop();
+            });
+            Api.videos(videoNet, data, function (res) {
+                busy = false;
+                if (destroyed) return;
+                Lampa.Loading.stop();
+                var all = res.results || [];
+                self.updateLangBadge(all);
+                renderMenu(all);
+            }, function () {
+                busy = false;
+                if (destroyed) return;
+                Lampa.Loading.stop();
+                self.openCard();
+            }, false);
+        };
+
+        this.create = function () {
+            this.build();
+
+            this.card.on('hover:focus', function (e, isMouse) {
+                if (destroyed) return;
+                Lampa.Background.change(self.cardImgBackground(data));
+                schedulePrefetch(data, function (list) {
+                    self.updateLangBadge(list);
+                }, function (localizedTitle) {
+                    if (!destroyed && self.card && localizedTitle) {
+                        self.card.find('.card__title').text(localizedTitle);
+                    }
+                });
+                if (self.onFocus) self.onFocus(e.target, data, isMouse);
+            }).on('hover:enter', function () {
+                self.handleEnter();
+            }).on('hover:long', function () {
+                self.openContextMenu();
+            }).on('contextmenu', function (e) {
+                if (e && e.preventDefault) e.preventDefault();
+                if (e && e.stopPropagation) e.stopPropagation();
+                self.openContextMenu();
+            });
+
+            this.image();
+        };
+
+        this.destroy = function () {
+            destroyed = true;
+            busy = false;
+            abortVideoRequest(videoNet);
+            if (this.img) {
+                this.img.onerror = function () {};
+                this.img.onload = function () {};
+                this.img.src = '';
+            }
+            if (this.card) this.card.remove();
+            this.card = null;
+            this.img = null;
+        };
+
+        this.visible = function () {
+            if (this.visibled || destroyed) return;
+            if (this.is_kinocheck) {
+                this.img.src = data.thumbnail || data.youtube_thumbnail || ('https://img.youtube.com/vi/' + data.id + '/hqdefault.jpg');
+            } else if (data.backdrop_path) {
+                this.img.src = Lampa.Api.img(data.backdrop_path, 'w500');
+            } else if (data.poster_path) {
+                this.img.src = Lampa.Api.img(data.poster_path, 'w500');
+            } else {
+                this.img.src = './img/img_broken.svg';
+            }
+            this.visibled = true;
+        };
+
+        this.render = function () {
+            return this.card;
+        };
+    }
+
+    function launchMarathon(cards, startIdx) {
+        if (!cards || !cards.length) return;
+        var cancelled = false;
+        var cancelBuild = null;
+        Lampa.Loading.start(function () {
+            cancelled = true;
+            if (cancelBuild) cancelBuild();
+            Lampa.Loading.stop();
+        });
+        cancelBuild = buildMarathonPlaylist(cards, startIdx || 0, function (playlist) {
+            if (cancelled) return;
+            Lampa.Loading.stop();
+            if (playlist.length) {
+                playPreparedPlaylist(playlist);
+            } else {
+                Lampa.Noty.show(Lampa.Lang.translate('ft_no_trailers'));
+            }
+        });
+    }
+
+    function Line(data) {
+        var self = this;
+        var content = Lampa.Template.get('items_line', {
+            title: data.title
+        });
+        var body = content.find('.items-line__body');
+        var scroll = new Lampa.Scroll({
+            horizontal: true,
+            step: 600
+        });
+        var light = storageField('light_version', false) && window.innerWidth >= 767;
+        var items = [];
+        var active = 0;
+        var more;
+        var last;
+
+        this.create = function () {
+            scroll.render().find('.scroll__body').addClass('items-cards').addClass('mapping--line');
+            content.find('.items-line__title').text(data.title);
+            this.bind();
+            body.append(scroll.render());
+        };
+
+        this.bind = function () {
+            var slice = light ? data.results.slice(0, 6) : data.results;
+            for (var i = 0; i < slice.length; i++) {
+                this.append(slice[i]);
+            }
+            var hasMore = (data.total_pages && data.total_pages > 1) || (light && data.results.length > 6);
+            if (hasMore) this.more();
+            Lampa.Layer.update();
+        };
+
+        this.append = function (element) {
+            var card = new Trailer(element, {
+                type: data.type,
+                onMarathon: function (startCard) {
+                    var idx = data.results.indexOf(startCard);
+                    launchMarathon(data.results, idx >= 0 ? idx : 0);
+                },
+                getNextCard: function (curCard) {
+                    var idx = data.results.indexOf(curCard);
+                    if (idx >= 0 && idx + 1 < data.results.length) return data.results[idx + 1];
+                    return null;
+                },
+                onPlayCard: function (targetCard) {
+                    var idx = data.results.indexOf(targetCard);
+                    if (idx >= 0 && items[idx]) {
+                        last = items[idx].render()[0];
+                        active = idx;
+                        scroll.update(items[idx].render(), true);
+                        items[idx].handleEnter();
+                    }
+                }
+            });
+            card.create();
+            card.visible();
+
+            card.onFocus = function (target, cardData, isMouse) {
+                last = target;
+                active = items.indexOf(card);
+                if (!isMouse && active >= 0) scroll.update(items[active].render(), true);
+                if (self.onToggle) self.onToggle();
+                if (self.onFocus) self.onFocus(cardData);
+            };
+
+            scroll.append(card.render());
+            items.push(card);
+        };
+
+        this.more = function () {
+            more = Lampa.Template.get('more');
+            more.addClass('more--free-trailers');
+            more.on('hover:enter', function () {
+                Lampa.Activity.push({
+                    url: data.url,
+                    title: data.title,
+                    component: 'trailers_free_full',
+                    type: data.type,
+                    page: light ? 1 : 2
+                });
+            });
+            more.on('hover:focus', function (e) {
+                last = e.target;
+                scroll.update(more, true);
+                if (self.onToggle) self.onToggle();
+            });
+            scroll.append(more);
+        };
+
+        this.toggle = function () {
+            Lampa.Controller.add('items_line', {
+                toggle: function () {
+                    Lampa.Controller.collectionSet(scroll.render());
+                    Lampa.Controller.collectionFocus(items.length && last ? last : false, scroll.render());
+                },
+                right: function () {
+                    Navigator.move('right');
+                    Lampa.Controller.enable('items_line');
+                },
+                left: function () {
+                    if (Navigator.canmove('left')) Navigator.move('left');
+                    else if (self.onLeft) self.onLeft();
+                    else Lampa.Controller.toggle('menu');
+                },
+                down: this.onDown,
+                up: this.onUp,
+                gone: function () {},
+                back: this.onBack
+            });
+            Lampa.Controller.toggle('items_line');
+        };
+
+        this.render = function () {
+            return content;
+        };
+
+        this.destroy = function () {
+            Lampa.Arrays.destroy(items);
+            scroll.destroy();
+            content.remove();
+            if (more) more.remove();
+            items = [];
+        };
+    }
+
+    function MainComponent(object) {
+        var self = this;
+        var net = new Lampa.Reguest();
+        var scroll = new Lampa.Scroll({
+            mask: true,
+            over: true,
+            scroll_by_item: true
+        });
+        var items = [];
+        var html = $('<div></div>');
+        var active = 0;
+        var destroyed = false;
+        var light = storageField('light_version', false) && window.innerWidth >= 767;
+
+        this.create = function () {
+            Api.main(net, { force: Boolean(object && object.force) }, function (data) {
+                if (!destroyed) self.build(data);
+            }, function () {
+                if (!destroyed) self.empty();
+            });
+            return this.render();
+        };
+
+        this.empty = function () {
+            var empty = new Lampa.Empty();
+            html.append(empty.render());
+            this.start = empty.start;
+            this.activity.loader(false);
+            this.activity.toggle();
+        };
+
+        this.build = function (data) {
+            if (!data || !data.length) {
+                this.empty();
+                return;
+            }
+            scroll.minus();
+            html.append(scroll.render());
+
+            for (var i = 0; i < data.length; i++) {
+                this.append(data[i]);
+            }
+
+            if (light) {
+                scroll.onWheel = function (step) {
+                    if (step > 0) self.down();
+                    else self.up();
+                };
+            }
+
+            this.activity.loader(false);
+            this.activity.toggle();
+        };
+
+        this.append = function (element) {
+            var item = new Line(element);
+            item.create();
+            item.onDown = this.down.bind(this);
+            item.onUp = this.up.bind(this);
+            item.onBack = this.back.bind(this);
+            item.onToggle = function () {
+                var idx = items.indexOf(item);
+                if (idx >= 0) active = idx;
+            };
+            item.wrap = $('<div></div>');
+            if (light) scroll.append(item.wrap);
+            else scroll.append(item.render());
+            items.push(item);
+        };
+
+        this.back = function () {
+            Lampa.Activity.backward();
+        };
+
+        this.detach = function () {
+            if (light) {
+                for (var i = 0; i < items.length; i++) {
+                    items[i].render().detach();
+                }
+                var visible = items.slice(active, active + 2);
+                for (var j = 0; j < visible.length; j++) {
+                    visible[j].wrap.append(visible[j].render());
+                }
+            }
+        };
+
+        this.down = function () {
+            if (!items.length) return;
+            active++;
+            active = Math.min(active, items.length - 1);
+            this.detach();
+            items[active].toggle();
+            scroll.update(items[active].render());
+        };
+
+        this.up = function () {
+            if (!items.length) {
+                Lampa.Controller.toggle('head');
+                return;
+            }
+            active--;
+            if (active < 0) {
+                active = 0;
+                this.detach();
+                Lampa.Controller.toggle('head');
+            } else {
+                this.detach();
+                items[active].toggle();
+                scroll.update(items[active].render());
+            }
+        };
+
+        this.start = function () {
+            if (destroyed || Lampa.Activity.active().activity !== this.activity) return;
+            Lampa.Controller.add('content', {
+                toggle: function () {
+                    if (items.length) {
+                        self.detach();
+                        items[active].toggle();
+                    }
+                },
+                left: function () {
+                    if (Navigator.canmove('left')) Navigator.move('left');
+                    else Lampa.Controller.toggle('menu');
+                },
+                right: function () {
+                    Navigator.move('right');
+                },
+                up: function () {
+                    if (Navigator.canmove('up')) Navigator.move('up');
+                    else Lampa.Controller.toggle('head');
+                },
+                down: function () {
+                    if (Navigator.canmove('down')) Navigator.move('down');
+                },
+                back: this.back
+            });
+            Lampa.Controller.toggle('content');
+        };
+
+        this.pause = function () {
+            cancelPrefetch();
+        };
+
+        this.stop = function () {
+            cancelPrefetch();
+        };
+
+        this.render = function () {
+            return html;
+        };
+
+        this.destroy = function () {
+            destroyed = true;
+            cancelPrefetch();
+            net.clear();
+            Lampa.Arrays.destroy(items);
+            scroll.destroy();
+            html.remove();
+            items = [];
+        };
+    }
+
+    function FullComponent(object) {
+        var self = this;
+        var net = new Lampa.Reguest();
+        var scroll = new Lampa.Scroll({
+            mask: true,
+            over: true,
+            step: 250,
+            end_ratio: 2
+        });
+        var items = [];
+        var rawItems = [];
+        var seenIds = {};
+        var html = $('<div></div>');
+        var body = $('<div class="category-full category-full--free-trailers"></div>');
+        var newlampa = Lampa.Manifest && Lampa.Manifest.app_digital >= 166;
+        var light = newlampa ? false : storageField('light_version', false) && window.innerWidth >= 767;
+        var totalPages = 0;
+        var currentPage = object.page || 1;
+        var last;
+        var waitload = false;
+        var destroyed = false;
+
+        this.create = function () {
+            Api.full(net, { url: object.url, page: currentPage }, function (data) {
+                if (!destroyed) self.build(data);
+            }, function () {
+                if (!destroyed) self.empty();
+            });
+            return this.render();
+        };
+
+        this.empty = function () {
+            var empty = new Lampa.Empty();
+            html.append(empty.render());
+            this.start = empty.start;
+            this.activity.loader(false);
+            this.activity.toggle();
+        };
+
+        this.next = function () {
+            if (waitload || destroyed) return;
+            if (currentPage < 50 && currentPage < totalPages) {
+                waitload = true;
+                var nextPage = currentPage + 1;
+                Api.full(net, { url: object.url, page: nextPage }, function (result) {
+                    waitload = false;
+                    if (destroyed) return;
+                    currentPage = nextPage;
+                    object.page = nextPage;
+                    self.append(result, true);
+                }, function () {
+                    waitload = false;
+                });
+            }
+        };
+
+        this.append = function (data, append) {
+            if (!data || !data.results) return;
+            var hideWatched = isHideWatchedEnabled();
+            var candidates = [];
+            var i;
+
+            for (i = 0; i < data.results.length; i++) {
+                var el = data.results[i];
+                if (!el || !el.id) continue;
+                var uid = getDedupKey(el);
+                if (Object.prototype.hasOwnProperty.call(seenIds, uid)) continue;
+                if (hideWatched && isWatched(el)) continue;
+                candidates.push(el);
+            }
+
+            if (!candidates.length && !items.length) {
+                for (i = 0; i < data.results.length; i++) {
+                    if (data.results[i] && data.results[i].id) candidates.push(data.results[i]);
+                }
+            }
+
+            for (i = 0; i < candidates.length; i++) {
+                var itemEl = candidates[i];
+                var itemUid = getDedupKey(itemEl);
+                if (Object.prototype.hasOwnProperty.call(seenIds, itemUid)) continue;
+                seenIds[itemUid] = true;
+                rawItems.push(itemEl);
+
+                (function (element) {
+                    var card = new Trailer(element, {
+                        type: object.type,
+                        onMarathon: function (startCard) {
+                            var idx = rawItems.indexOf(startCard);
+                            launchMarathon(rawItems, idx >= 0 ? idx : 0);
+                        },
+                        getNextCard: function (curCard) {
+                            var idx = rawItems.indexOf(curCard);
+                            if (idx >= 0 && idx + 1 < rawItems.length) return rawItems[idx + 1];
+                            return null;
+                        },
+                        onPlayCard: function (targetCard) {
+                            var idx = rawItems.indexOf(targetCard);
+                            if (idx >= 0 && items[idx]) {
+                                last = items[idx].render()[0];
+                                scroll.update(items[idx].render(), true);
+                                items[idx].handleEnter();
+                            }
+                        }
+                    });
+                    card.create();
+                    card.visible();
+
+                    card.onFocus = function (target) {
+                        last = target;
+                        scroll.update(card.render(), true);
+                        if (!light && !newlampa && scroll.isEnd()) self.next();
+                    };
+
+                    body.append(card.render());
+                    items.push(card);
+                    if (append) Lampa.Controller.collectionAppend(card.render());
+                })(itemEl);
+            }
+        };
+
+        this.build = function (data) {
+            if (data && data.results && data.results.length) {
+                totalPages = data.total_pages || 1;
+                scroll.minus();
+                html.append(scroll.render());
+                this.append(data, false);
+                if (light && items.length) this.back();
+                if (totalPages > currentPage && light && items.length) this.more();
+                scroll.append(body);
+
+                if (newlampa) {
+                    scroll.onEnd = this.next.bind(this);
+                    scroll.onWheel = function (step) {
+                        if (!Lampa.Controller.own(self)) self.start();
+                        if (step > 0) Navigator.move('down');
+                        else if (Navigator.canmove('up')) Navigator.move('up');
+                    };
+                }
+
+                this.activity.loader(false);
+                this.activity.toggle();
+            } else {
+                this.empty();
+            }
+        };
+
+        this.more = function () {
+            var moreEl = $('<div class="selector" style="width: 100%; height: 5px"></div>');
+            moreEl.on('hover:focus', function () {
+                Lampa.Controller.collectionFocus(last || false, scroll.render());
+                var next = Lampa.Arrays.clone(object);
+                delete next.activity;
+                next.page = currentPage + 1;
+                Lampa.Activity.push(next);
+            });
+            body.append(moreEl);
+        };
+
+        this.back = function () {
+            last = items[0].render()[0];
+            var backEl = $('<div class="selector" style="width: 100%; height: 5px"></div>');
+            backEl.on('hover:focus', function () {
+                if (currentPage > 1) Lampa.Activity.backward();
+                else Lampa.Controller.toggle('head');
+            });
+            body.prepend(backEl);
+        };
+
+        this.start = function () {
+            if (destroyed || Lampa.Activity.active().activity !== this.activity) return;
+            Lampa.Controller.add('content', {
+                link: this,
+                toggle: function () {
+                    Lampa.Controller.collectionSet(scroll.render());
+                    Lampa.Controller.collectionFocus(last || false, scroll.render());
+                },
+                left: function () {
+                    if (Navigator.canmove('left')) Navigator.move('left');
+                    else Lampa.Controller.toggle('menu');
+                },
+                right: function () {
+                    Navigator.move('right');
+                },
+                up: function () {
+                    if (Navigator.canmove('up')) Navigator.move('up');
+                    else Lampa.Controller.toggle('head');
+                },
+                down: function () {
+                    if (Navigator.canmove('down')) Navigator.move('down');
+                },
+                back: function () {
+                    Lampa.Activity.backward();
+                }
+            });
+            Lampa.Controller.toggle('content');
+        };
+
+        this.pause = function () {
+            cancelPrefetch();
+        };
+
+        this.stop = function () {
+            cancelPrefetch();
+        };
+
+        this.render = function () {
+            return html;
+        };
+
+        this.destroy = function () {
+            destroyed = true;
+            cancelPrefetch();
+            net.clear();
+            Lampa.Arrays.destroy(items);
+            scroll.destroy();
+            html.remove();
+            body.remove();
+            items = [];
+            rawItems = [];
+            seenIds = {};
+        };
+    }
+
+    Lampa.Lang.add({
+        ft_menu_title: { ru: 'Трейлеры', uk: 'Трейлери', en: 'Trailers', be: 'Трэйлеры', pl: 'Zwiastuny', de: 'Trailer', zh: '预告片' },
+        ft_settings_title: { ru: 'Трейлеры Free', uk: 'Трейлери Free', en: 'Trailers Free', be: 'Трэйлеры Free', pl: 'Zwiastuny Free', de: 'Trailer Free', zh: '免费预告片' },
+        ft_trending: { ru: 'В тренде', uk: 'У тренді', en: 'Trending', be: 'У трэндзе', pl: 'Na czasie', de: 'Im Trend', zh: '趋势' },
+        ft_anticipated: { ru: 'Скоро в кино', uk: 'Скоро в кіно', en: 'Upcoming', be: 'Хутка ў кіно', pl: 'Wkrótce w kinach', de: 'Demnächst', zh: '即将上映' },
+        ft_future: { ru: 'Главные анонсы', uk: 'Головні анонси', en: 'Big Announcements', be: 'Галоўныя анонсы', pl: 'Wielkie zapowiedzi', de: 'Große Ankündigungen', zh: '重磅预告' },
+        ft_added: { ru: 'Сейчас в прокате', uk: 'Зараз у прокаті', en: 'Now Playing', be: 'Зараз у пракаце', pl: 'Teraz w kinach', de: 'Aktuell im Kino', zh: '正在热映' },
+        ft_tv_new: { ru: 'Новые сериалы', uk: 'Нові серіали', en: 'New TV Shows', be: 'Новыя серыялы', pl: 'Nowe seriale', de: 'Neue Serien', zh: '新剧集' },
+        ft_tv_popular: { ru: 'Популярные сериалы', uk: 'Популярні серіали', en: 'Popular TV Shows', be: 'Папулярныя серыялы', pl: 'Popularne seriale', de: 'Beliebte Serien', zh: '热门剧集' },
+        ft_popular: { ru: 'Популярные фильмы', uk: 'Популярні фільми', en: 'Popular Movies', be: 'Папулярныя фільмы', pl: 'Popularne filmy', de: 'Beliebte Filme', zh: '热门电影' },
+        ft_anime: { ru: 'Аниме', uk: 'Аніме', en: 'Anime', be: 'Анімэ', pl: 'Anime', de: 'Anime', zh: '动漫' },
+        ft_kinocheck_trending: { ru: 'KinoCheck: В тренде', uk: 'KinoCheck: У тренді', en: 'KinoCheck: Trending', be: 'KinoCheck: У трэндзе', pl: 'KinoCheck: Na czasie', de: 'KinoCheck: Trend', zh: 'KinoCheck: 热门' },
+        ft_kinocheck_latest: { ru: 'KinoCheck: Свежие', uk: 'KinoCheck: Свіжі', en: 'KinoCheck: Latest', be: 'KinoCheck: Новыя', pl: 'KinoCheck: Najnowsze', de: 'KinoCheck: Neu', zh: 'KinoCheck: 最新' },
+        ft_no_trailers: { ru: 'Трейлер не найден', uk: 'Трейлер не знайдено', en: 'No trailers found', be: 'Трэйлер не знойдзены', pl: 'Brak zwiastuna', de: 'Kein Trailer gefunden', zh: '未找到预告片' },
+        ft_other_langs: { ru: 'На других языках', uk: 'Іншими мовами', en: 'Other languages', be: 'На іншых мовах', pl: 'Inne języki', de: 'Andere Sprachen', zh: '其他语言' },
+        ft_view: { ru: 'Подробнее', uk: 'Докладніше', en: 'Details', be: 'Падрабязней', pl: 'Szczegóły', de: 'Details', zh: '详情' },
+        ft_play: { ru: 'Смотреть трейлер', uk: 'Дивитися трейлер', en: 'Play trailer', be: 'Глядзець трэйлер', pl: 'Oglądaj zwiastun', de: 'Trailer abspielen', zh: '播放预告片' },
+        ft_marathon_from: { ru: '▶ Марафон с этой карточки', uk: '▶ Марафон з цієї картки', en: '▶ Marathon from here', be: '▶ Марафон з гэтай карткі', pl: '▶ Maraton stąd', de: '▶ Marathon ab hier', zh: '▶ 从此连播' },
+        ft_mark_watched: { ru: 'Отметить просмотренным', uk: 'Позначити переглянутим', en: 'Mark as watched', be: 'Пазначыць прагледжаным', pl: 'Oznacz jako obejrzane', de: 'Als gesehen markieren', zh: '标记为已看' },
+        ft_unmark_watched: { ru: 'Снять отметку просмотра', uk: 'Зняти позначку перегляду', en: 'Mark as unwatched', be: 'Зняць пазнаку прагляду', pl: 'Usuń oznaczenie', de: 'Als ungesehen markieren', zh: '取消已看标记' },
+        ft_g_none: { ru: 'Отключена', uk: 'Вимкнена', en: 'Disabled', be: 'Адключана', pl: 'Wyłączona', de: 'Deaktiviert', zh: '关闭' },
+        ft_g_action: { ru: 'Боевик', uk: 'Бойовик', en: 'Action', be: 'Баявік', pl: 'Akcja', de: 'Action', zh: '动作' },
+        ft_g_scifi: { ru: 'Фантастика', uk: 'Фантастика', en: 'Sci-Fi', be: 'Фантастыка', pl: 'Sci-Fi', de: 'Sci-Fi', zh: '科幻' },
+        ft_g_horror: { ru: 'Ужасы', uk: 'Жахи', en: 'Horror', be: 'Жахі', pl: 'Horror', de: 'Horror', zh: '恐怖' },
+        ft_g_comedy: { ru: 'Комедия', uk: 'Комедія', en: 'Comedy', be: 'Камедыя', pl: 'Komedia', de: 'Komödie', zh: '喜剧' },
+        ft_g_thriller: { ru: 'Триллер', uk: 'Трилер', en: 'Thriller', be: 'Трылер', pl: 'Thriller', de: 'Thriller', zh: '惊悚' },
+        ft_g_drama: { ru: 'Драма', uk: 'Драма', en: 'Drama', be: 'Драма', pl: 'Dramat', de: 'Drama', zh: '剧情' },
+        ft_g_fantasy: { ru: 'Фэнтези', uk: 'Фентезі', en: 'Fantasy', be: 'Фэнтэзі', pl: 'Fantasy', de: 'Fantasy', zh: '奇幻' },
+        ft_g_animation: { ru: 'Мультфильмы', uk: 'Мультфільми', en: 'Animation', be: 'Мультфільмы', pl: 'Animacja', de: 'Animation', zh: '动画' },
+        ft_g_crime: { ru: 'Криминал', uk: 'Кримінал', en: 'Crime', be: 'Крымінал', pl: 'Kryminał', de: 'Krimi', zh: '犯罪' },
+        ft_g_adventure: { ru: 'Приключения', uk: 'Пригоди', en: 'Adventure', be: 'Прыгоды', pl: 'Przygodowy', de: 'Abenteuer', zh: '冒险' },
+        ft_full_btn: { ru: 'Трейлеры+', uk: 'Трейлери+', en: 'Trailers+', be: 'Трэйлеры+', pl: 'Zwiastuny+', de: 'Trailer+', zh: '预告片+' },
+        ft_opt_auto: { ru: 'Авто', uk: 'Авто', en: 'Auto', be: 'Аўта', pl: 'Auto', de: 'Auto', zh: '自动' },
+        ft_opt_all: { ru: 'Любой', uk: 'Будь-який', en: 'Any', be: 'Любы', pl: 'Dowolny', de: 'Alle', zh: '不限' },
+        ft_set_lang: { ru: 'Язык трейлеров', uk: 'Мова трейлерів', en: 'Trailer language', be: 'Мова трэйлераў', pl: 'Język zwiastunów', de: 'Trailer-Sprache', zh: '预告片语言' },
+        ft_set_lang_mode: { ru: 'Приоритет подбора', uk: 'Пріоритет підбору', en: 'Selection priority', be: 'Прыярытэт падбору', pl: 'Priorytet wyboru', de: 'Auswahlpriorität', zh: '匹配优先级' },
+        ft_mode_lang_first: { ru: 'Язык важнее типа', uk: 'Мова важливіша за тип', en: 'Language first', be: 'Мова важней за тып', pl: 'Najpierw język', de: 'Sprache zuerst', zh: '语言优先' },
+        ft_mode_type_first: { ru: 'Тип (Trailer) важнее языка', uk: 'Тип (Trailer) важливіший', en: 'Trailer type first', be: 'Тып важней за мову', pl: 'Najpierw typ', de: 'Typ zuerst', zh: '类型优先' },
+        ft_mode_strict: { ru: 'Только выбранный язык', uk: 'Тільки вибрана мова', en: 'Selected language only', be: 'Толькі выбраная мова', pl: 'Tylko wybrany język', de: 'Nur gewählte Sprache', zh: '仅所选语言' },
+        ft_set_region: { ru: 'Регион проката', uk: 'Регіон прокату', en: 'Release region', be: 'Рэгіён пракату', pl: 'Region premier', de: 'Kinoregion', zh: '发行地区' },
+        ft_opt_global: { ru: 'Весь мир', uk: 'Весь світ', en: 'Global', be: 'Увесь свет', pl: 'Globalny', de: 'Weltweit', zh: '全球' },
+        ft_set_player: { ru: 'Способ запуска', uk: 'Спосіб запуску', en: 'Playback mode', be: 'Спосаб запуску', pl: 'Tryb odtwarzania', de: 'Wiedergabemodus', zh: '播放方式' },
+        ft_player_auto: { ru: 'Плеер Lampa (с плейлистом)', uk: 'Плеєр Lampa (з плейлистом)', en: 'Lampa Player (playlist)', be: 'Плэер Lampa', pl: 'Odtwarzacz Lampa', de: 'Lampa Player', zh: 'Lampa 播放器' },
+        ft_player_yt: { ru: 'YouTube напрямую', uk: 'YouTube напряму', en: 'YouTube direct', be: 'YouTube напрамую', pl: 'Bezpośrednio YouTube', de: 'Direkt YouTube', zh: '直接 YouTube' },
+        ft_set_fav_genre: { ru: 'Полка любимого жанра', uk: 'Полиця улюбленого жанру', en: 'Favorite genre shelf', be: 'Паліца любімага жанру', pl: 'Półka ulubionego gatunku', de: 'Lieblingsgenre-Zeile', zh: '自定义类型栏目' },
+        ft_set_min_rating: { ru: 'Минимальный рейтинг', uk: 'Мінімальний рейтинг', en: 'Minimum rating', be: 'Мінімальны рэйтынг', pl: 'Minimalna ocena', de: 'Mindestbewertung', zh: '最低评分' },
+        ft_set_only_trailers: { ru: 'Только трейлеры и тизеры', uk: 'Тільки трейлери та тизери', en: 'Trailers & teasers only', be: 'Толькі трэйлеры і тызеры', pl: 'Tylko zwiastuny i teasery', de: 'Nur Trailer & Teaser', zh: '仅预告片和先导片' },
+        ft_set_prefetch: { ru: 'Предзагрузка и бейдж языка', uk: 'Передзавантаження та бейдж мови', en: 'Focus prefetch & lang badge', be: 'Перадзагрузка і бэйдж мовы', pl: 'Wstępne ładowanie', de: 'Vorladen & Sprach-Badge', zh: '预加载与语言标签' },
+        ft_set_dedup: { ru: 'Убирать дубли между полками', uk: 'Прибирати дублі між полицями', en: 'Deduplicate across shelves', be: 'Прыбіраць дублі', pl: 'Usuń duplikaty', de: 'Duplikate entfernen', zh: '去重重复项' },
+        ft_set_hide_watched: { ru: 'Скрывать просмотренные', uk: 'Приховувати переглянуті', en: 'Hide watched trailers', be: 'Хаваць прагледжаныя', pl: 'Ukryj obejrzane', de: 'Gesehene ausblenden', zh: '隐藏已观看' },
+        ft_set_full_btn: { ru: 'Кнопка в карточке фильма', uk: 'Кнопка в картці фільму', en: 'Button on movie page', be: 'Кнопка ў картцы фільма', pl: 'Przycisk na karcie filmu', de: 'Button auf Filmseite', zh: '影片详情页按钮' },
+        ft_set_hide_dup: { ru: 'Скрыть дубликат в меню', uk: 'Сховати дублікат у меню', en: 'Hide duplicate menu item', be: 'Схаваць дублікат у меню', pl: 'Ukryj duplikat w menu', de: 'Duplikat im Menü ausblenden', zh: '隐藏重复菜单项' },
+        ft_set_localize_kc: { ru: 'Переводить названия KinoCheck', uk: 'Перекладати назви KinoCheck', en: 'Localize KinoCheck titles', be: 'Перакладаць назвы KinoCheck', pl: 'Tłumacz tytuły KinoCheck', de: 'KinoCheck-Titel übersetzen', zh: '翻译 KinoCheck 标题' },
+        ft_set_show_future: { ru: 'Полка «Главные анонсы»', uk: 'Полиця «Головні анонси»', en: 'Big Announcements shelf', be: 'Паліца «Галоўныя анонсы»', pl: 'Półka zapowiedzi', de: 'Ankündigungen-Zeile', zh: '重磅预告栏目' },
+        ft_set_show_tv: { ru: 'Полки сериалов', uk: 'Полиці серіалів', en: 'TV Show shelves', be: 'Паліцы серыялаў', pl: 'Półki seriali', de: 'Serien-Zeilen', zh: '剧集栏目' },
+        ft_set_show_anime: { ru: 'Полка аниме', uk: 'Полиця аніме', en: 'Anime shelf', be: 'Паліца анімэ', pl: 'Półka anime', de: 'Anime-Zeile', zh: '动漫栏目' },
+        ft_set_show_kc: { ru: 'Полки KinoCheck', uk: 'Полиці KinoCheck', en: 'KinoCheck shelves', be: 'Паліцы KinoCheck', pl: 'Półki KinoCheck', de: 'KinoCheck-Zeilen', zh: 'KinoCheck 栏目' },
+        ft_set_clear_cache: { ru: 'Очистить кэш и историю', uk: 'Очистити кеш та історію', en: 'Clear cache & history', be: 'Ачысціць кэш і гісторыю', pl: 'Wyczyść pamięć', de: 'Cache leeren', zh: '清除缓存' },
+        ft_cache_cleared: { ru: 'Кэш трейлеров очищен', uk: 'Кеш трейлерів очищено', en: 'Trailers cache cleared', be: 'Кэш ачышчаны', pl: 'Pamięć wyczyszczona', de: 'Cache geleert', zh: '缓存已清除' },
+        ft_cub_popular: { ru: 'Популярное в CUB', uk: 'Популярне в CUB', en: 'Popular on CUB', be: 'Папулярнае ў CUB', pl: 'Popularne w CUB', de: 'Beliebt auf CUB', zh: 'CUB 热门' },
+        ft_set_end_screen: { ru: 'Экран после трейлера', uk: 'Екран після трейлера', en: 'Post-trailer screen', be: 'Экран пасля трэйлера', pl: 'Ekran po zwiastunie', de: 'Nach-Trailer-Bildschirm', zh: '预告片结束界面' },
+        ft_es_auto_8: { ru: 'Автопереход (8 сек)', uk: 'Автоперехід (8 с)', en: 'Auto-next (8s)', be: 'Аўтапераход (8 с)', pl: 'Auto-następny (8s)', de: 'Auto-Weiter (8s)', zh: '自动下一个 (8秒)' },
+        ft_es_auto_5: { ru: 'Автопереход (5 сек)', uk: 'Автоперехід (5 с)', en: 'Auto-next (5s)', be: 'Аўтапераход (5 с)', pl: 'Auto-następny (5s)', de: 'Auto-Weiter (5s)', zh: '自动下一个 (5秒)' },
+        ft_es_manual: { ru: 'Показать без таймера', uk: 'Показати без таймера', en: 'Show without timer', be: 'Паказаць без таймера', pl: 'Pokaż bez licznika', de: 'Ohne Timer anzeigen', zh: '显示(无倒计时)' },
+        ft_es_off: { ru: 'Выключен', uk: 'Вимкнено', en: 'Off', be: 'Выключана', pl: 'Wyłączony', de: 'Aus', zh: '关闭' },
+        ft_set_cub_reactions: { ru: 'Реакции CUB (бесплатно)', uk: 'Реакції CUB (безкоштовно)', en: 'CUB reactions (free)', be: 'Рэакцыі CUB (бясплатна)', pl: 'Reakcje CUB (darmowe)', de: 'CUB-Reaktionen (kostenlos)', zh: 'CUB 社区评分(免费)' },
+        ft_set_show_cub: { ru: 'Полка «Популярное в CUB»', uk: 'Полиця «Популярне в CUB»', en: 'Popular on CUB shelf', be: 'Паліца «Папулярнае ў CUB»', pl: 'Półka CUB', de: 'CUB-Zeile', zh: 'CUB 热门栏目' },
+        ft_es_finished: { ru: 'ТРЕЙЛЕР ЗАВЕРШЁН', uk: 'ТРЕЙЛЕР ЗАВЕРШЕНО', en: 'TRAILER FINISHED', be: 'ТРЭЙЛЕР ЗАВЕРШАНЫ', pl: 'ZWIASTUN ZAKOŃCZONY', de: 'TRAILER BEENDET', zh: '预告片播放完毕' },
+        ft_es_open_movie: { ru: '▶ Смотреть фильм (страница)', uk: '▶ Дивитися фільм (сторінка)', en: '▶ Go to movie page', be: '▶ Глядзець фільм (старонка)', pl: '▶ Przejdź do filmu', de: '▶ Zur Filmseite', zh: '▶ 前往电影详情' },
+        ft_es_open_tv: { ru: '▶ Смотреть сериал (страница)', uk: '▶ Дивитися серіал (сторінка)', en: '▶ Go to TV show page', be: '▶ Глядзець серыял (старонка)', pl: '▶ Przejdź do serialu', de: '▶ Zur Serienseite', zh: '▶ 前往剧集详情' },
+        ft_es_next: { ru: '⏭ Следующий', uk: '⏭ Наступний', en: '⏭ Next trailer', be: '⏭ Наступны', pl: '⏭ Następny', de: '⏭ Nächster', zh: '⏭ 下一个' },
+        ft_es_replay: { ru: '🔁 Повторить', uk: '🔁 Повторити', en: '🔁 Replay', be: '🔁 Паўтарыць', pl: '🔁 Powtórz', de: '🔁 Wiederholen', zh: '🔁 重播' },
+        ft_es_more_videos: { ru: '🎞 Другие видео', uk: '🎞 Інші відео', en: '🎞 More videos', be: '🎞 Іншыя відэа', pl: '🎞 Więcej wideo', de: '🎞 Weitere Videos', zh: '🎞 更多视频' },
+        ft_es_bookmark: { ru: '🔖 В закладки (Позже)', uk: '🔖 В закладки (Пізніше)', en: '🔖 Watch later', be: '🔖 У закладкі (Пазней)', pl: '🔖 Do obejrzenia', de: '🔖 Später ansehen', zh: '🔖 稍后观看' },
+        ft_es_close: { ru: '✕ Закрыть', uk: '✕ Закрити', en: '✕ Close', be: '✕ Закрыць', pl: '✕ Zamknij', de: '✕ Schließen', zh: '✕ 关闭' },
+        ft_es_auto_next: { ru: 'Следующий трейлер через {sec} с (нажмите любую кнопку для отмены)', uk: 'Наступний трейлер через {sec} с (натисніть будь-яку кнопку для скасування)', en: 'Next trailer in {sec}s (press any key to cancel)', be: 'Наступны трэйлер праз {sec} с', pl: 'Następny zwiastun za {sec} s', de: 'Nächster Trailer in {sec} s', zh: '{sec} 秒后播放下一个' },
+        ft_bookmarked: { ru: 'Добавлено в «Позже»', uk: 'Додано в «Пізніше»', en: 'Added to Watch Later', be: 'Дададзена ў «Пазней»', pl: 'Dodano do obejrzenia', de: 'Zu Später ansehen hinzugefügt', zh: '已添加到稍后观看' }
+    });
+
+    function getMenuTitle() {
+        var core = Lampa.Lang.translate('title_trailers');
+        if (core && core !== 'title_trailers') return core;
+        return Lampa.Lang.translate('ft_menu_title');
+    }
+
+    function syncDuplicateMenuVisibility() {
+        var hide = isHideCubMenuEnabled();
+        var title = getMenuTitle();
+        var items = $('.menu .menu__item');
+        if (!items || !items.each) return;
+        items.each(function () {
+            var el = $(this);
+            if (el.hasClass('menu__item--free-trailers')) return;
+            var txt = el.find('.menu__text').text();
+            if (txt && String(txt).trim() === String(title).trim()) {
+                if (hide) el.addClass('ft-hidden-dup');
+                else el.removeClass('ft-hidden-dup');
+            }
+        });
+    }
+
+    function registerSettings() {
+        if (!Lampa.SettingsApi || !Lampa.SettingsApi.addComponent || !Lampa.SettingsApi.addParam) return;
+
+        var iconSvg = '<svg height="36" viewBox="0 0 80 70" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+            '<path fill-rule="evenodd" clip-rule="evenodd" d="M71.2555 2.08955C74.6975 3.2397 77.4083 6.62804 78.3283 10.9306C80 18.7291 80 35 80 35C80 35 80 51.2709 78.3283 59.0694C77.4083 63.372 74.6975 66.7603 71.2555 67.9104C65.0167 70 40 70 40 70C40 70 14.9833 70 8.74453 67.9104C5.3025 66.7603 2.59172 63.372 1.67172 59.0694C0 51.2709 0 35 0 35C0 35 0 18.7291 1.67172 10.9306C2.59172 6.62804 5.3025 3.2395 8.74453 2.08955C14.9833 0 40 0 40 0C40 0 65.0167 0 71.2555 2.08955ZM55.5909 35.0004L29.9773 49.5714V20.4286L55.5909 35.0004Z" fill="currentColor"/>' +
+            '</svg>';
+
+        Lampa.SettingsApi.addComponent({
+            component: 'trailers_free',
+            name: Lampa.Lang.translate('ft_settings_title'),
+            icon: iconSvg
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: 'trailers_free',
+            param: {
+                name: 'ft_trailer_lang',
+                type: 'select',
+                values: {
+                    auto: Lampa.Lang.translate('ft_opt_auto'),
+                    uk: 'Українська (uk)',
+                    ru: 'Русский (ru)',
+                    en: 'English (en)',
+                    de: 'Deutsch (de)',
+                    pl: 'Polski (pl)',
+                    be: 'Беларуская (be)'
+                },
+                default: 'auto'
+            },
+            field: { name: Lampa.Lang.translate('ft_set_lang') }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: 'trailers_free',
+            param: {
+                name: 'ft_lang_mode',
+                type: 'select',
+                values: {
+                    lang_first: Lampa.Lang.translate('ft_mode_lang_first'),
+                    type_first: Lampa.Lang.translate('ft_mode_type_first'),
+                    strict: Lampa.Lang.translate('ft_mode_strict')
+                },
+                default: 'lang_first'
+            },
+            field: { name: Lampa.Lang.translate('ft_set_lang_mode') }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: 'trailers_free',
+            param: {
+                name: 'ft_region',
+                type: 'select',
+                values: {
+                    auto: Lampa.Lang.translate('ft_opt_auto'),
+                    UA: 'Ukraine (UA)',
+                    US: 'USA (US)',
+                    GB: 'UK (GB)',
+                    DE: 'Germany (DE)',
+                    PL: 'Poland (PL)',
+                    RU: 'RU',
+                    global: Lampa.Lang.translate('ft_opt_global')
+                },
+                default: 'auto'
+            },
+            field: { name: Lampa.Lang.translate('ft_set_region') }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: 'trailers_free',
+            param: {
+                name: 'ft_player_mode',
+                type: 'select',
+                values: {
+                    auto: Lampa.Lang.translate('ft_player_auto'),
+                    youtube: Lampa.Lang.translate('ft_player_yt')
+                },
+                default: 'auto'
+            },
+            field: { name: Lampa.Lang.translate('ft_set_player') }
+        });
+
+        var genreValues = { none: Lampa.Lang.translate('ft_g_none') };
+        for (var g = 0; g < GENRE_LIST.length; g++) {
+            genreValues[GENRE_LIST[g].id] = Lampa.Lang.translate(GENRE_LIST[g].key);
+        }
+        Lampa.SettingsApi.addParam({
+            component: 'trailers_free',
+            param: {
+                name: 'ft_fav_genre',
+                type: 'select',
+                values: genreValues,
+                default: 'none'
+            },
+            field: { name: Lampa.Lang.translate('ft_set_fav_genre') }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: 'trailers_free',
+            param: {
+                name: 'ft_min_rating',
+                type: 'select',
+                values: {
+                    '0': Lampa.Lang.translate('ft_opt_all'),
+                    '6': '6.0+',
+                    '7': '7.0+',
+                    '7.5': '7.5+'
+                },
+                default: '0'
+            },
+            field: { name: Lampa.Lang.translate('ft_set_min_rating') }
+        });
+
+        var toggles = [
+            { name: 'ft_only_trailers', label: 'ft_set_only_trailers', def: false },
+            { name: 'ft_prefetch', label: 'ft_set_prefetch', def: true },
+            { name: 'ft_dedup_shelves', label: 'ft_set_dedup', def: true },
+            { name: 'ft_hide_watched', label: 'ft_set_hide_watched', def: false },
+            { name: 'ft_full_button', label: 'ft_set_full_btn', def: true },
+            { name: 'ft_hide_cub_menu', label: 'ft_set_hide_dup', def: true },
+            { name: 'ft_localize_kc', label: 'ft_set_localize_kc', def: true },
+            { name: 'ft_show_future', label: 'ft_set_show_future', def: true },
+            { name: 'ft_show_tv', label: 'ft_set_show_tv', def: true },
+            { name: 'ft_show_anime', label: 'ft_set_show_anime', def: true },
+            { name: 'ft_show_kinocheck', label: 'ft_set_show_kc', def: true }
+        ];
+
+        for (var i = 0; i < toggles.length; i++) {
+            Lampa.SettingsApi.addParam({
+                component: 'trailers_free',
+                param: {
+                    name: toggles[i].name,
+                    type: 'trigger',
+                    default: toggles[i].def
+                },
+                field: { name: Lampa.Lang.translate(toggles[i].label) }
+            });
+        }
+
+        Lampa.SettingsApi.addParam({
+            component: 'trailers_free',
+            param: {
+                name: 'ft_end_screen',
+                type: 'select',
+                values: {
+                    auto_8: Lampa.Lang.translate('ft_es_auto_8'),
+                    auto_5: Lampa.Lang.translate('ft_es_auto_5'),
+                    manual: Lampa.Lang.translate('ft_es_manual'),
+                    off: Lampa.Lang.translate('ft_es_off')
+                },
+                default: 'auto_8'
+            },
+            field: { name: Lampa.Lang.translate('ft_set_end_screen') }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: 'trailers_free',
+            param: { name: 'ft_cub_reactions', type: 'trigger', default: true },
+            field: { name: Lampa.Lang.translate('ft_set_cub_reactions') }
+        });
+
+        Lampa.SettingsApi.addParam({
+            component: 'trailers_free',
+            param: {
+                name: 'ft_clear_cache',
+                type: 'button'
+            },
+            field: { name: Lampa.Lang.translate('ft_set_clear_cache') },
+            onChange: function () {
+                var stats = getCacheStats();
+                clearAllCaches(true);
+                if (Lampa.Noty && Lampa.Noty.show) {
+                    Lampa.Noty.show(
+                        Lampa.Lang.translate('ft_cache_cleared') +
+                        ' (' + stats.videos + '/' + stats.watched + ')'
+                    );
+                }
+            }
+        });
+    }
+
+    function bindFullPageIntegration() {
+        if (!Lampa.Listener || !Lampa.Listener.follow) return;
+        Lampa.Listener.follow('full', function (e) {
+            if (e.type !== 'complite' || !isFullButtonEnabled()) return;
+            var rawCard = e.data && e.data.movie ? e.data.movie : null;
+            if (!rawCard || !rawCard.id) return;
+
+            var card = {
+                id: rawCard.id,
+                title: rawCard.title,
+                name: rawCard.name,
+                media_type: (e.object && e.object.method === 'tv') ? 'tv' : (rawCard.media_type || (rawCard.first_air_date ? 'tv' : 'movie'))
+            };
+
+            var render = e.object && e.object.activity && e.object.activity.render ? e.object.activity.render() : null;
+            if (!render) return;
+            var container = render.find('.full-start-new__buttons');
+            if (!container || !container.length) container = render.find('.full-start__buttons');
+            if (!container || !container.length) return;
+            if (container.find('.button--ft-trailers').length) return;
+
+            var baseLabel = Lampa.Lang.translate('ft_full_btn');
+            var btn = $('<div class="full-start__button selector button--ft-trailers">' +
+                '<svg height="24" viewBox="0 0 80 70" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+                    '<path fill-rule="evenodd" clip-rule="evenodd" d="M71.2555 2.08955C74.6975 3.2397 77.4083 6.62804 78.3283 10.9306C80 18.7291 80 35 80 35C80 35 80 51.2709 78.3283 59.0694C77.4083 63.372 74.6975 66.7603 71.2555 67.9104C65.0167 70 40 70 40 70C40 70 14.9833 70 8.74453 67.9104C5.3025 66.7603 2.59172 63.372 1.67172 59.0694C0 51.2709 0 35 0 35C0 35 0 18.7291 1.67172 10.9306C2.59172 6.62804 5.3025 3.2395 8.74453 2.08955C14.9833 0 40 0 40 0C40 0 65.0167 0 71.2555 2.08955ZM55.5909 35.0004L29.9773 49.5714V20.4286L55.5909 35.0004Z" fill="currentColor"/>' +
+                '</svg>' +
+                '<span>' + baseLabel + '</span>' +
+            '</div>');
+
+            function updateBtnLabel(all) {
+                var span = btn.find('span');
+                if (!span || !span.length) return;
+                if (!all || !all.length) {
+                    span.text(baseLabel);
+                    return;
+                }
+                var best = Api.pickBestVideo(all);
+                var langPart = best && best.iso_639_1 ? (normalizeLangCode(best.iso_639_1).toUpperCase() + ' · ') : '';
+                span.text(baseLabel + ' (' + langPart + all.length + ')');
+            }
+
+            var busy = false;
+            function openVideosList(all) {
+                updateBtnLabel(all);
+                if (!all.length) {
+                    Lampa.Noty.show(Lampa.Lang.translate('ft_no_trailers'));
+                    return;
+                }
+                var best = Api.pickBestVideo(all);
+                if (all.length === 1 && best) {
+                    markWatched(card);
+                    playVideoList(best.key, card.title || card.name, all);
+                    return;
+                }
+                var items = [];
+                var sorted = Api.sortVideosForPlaylist(all, best);
+                for (var i = 0; i < sorted.length; i++) {
+                    items.push({
+                        title: formatVideoTitle(sorted[i], card.title || card.name),
+                        id: sorted[i].key,
+                        video: sorted[i]
+                    });
+                }
+                Lampa.Select.show({
+                    title: baseLabel,
+                    items: items,
+                    onSelect: function (item) {
+                        Lampa.Controller.toggle('full_start');
+                        markWatched(card);
+                        var ordered = Api.sortVideosForPlaylist(all, item.video || { key: item.id });
+                        playVideoList(item.id, item.title, ordered);
+                    },
+                    onBack: function () {
+                        Lampa.Controller.toggle('full_start');
+                    }
+                });
+            }
+
+            btn.on('hover:enter', function () {
+                if (busy) return;
+                var cached = getCachedVideos(card);
+                if (cached !== null) {
+                    openVideosList(cached);
+                    return;
+                }
+                busy = true;
+                var req = new Lampa.Reguest();
+                Lampa.Loading.start(function () {
+                    busy = false;
+                    abortVideoRequest(req);
+                    Lampa.Loading.stop();
+                });
+                Api.videos(req, card, function (res) {
+                    busy = false;
+                    Lampa.Loading.stop();
+                    openVideosList(res.results || []);
+                }, function () {
+                    busy = false;
+                    Lampa.Loading.stop();
+                    Lampa.Noty.show(Lampa.Lang.translate('ft_no_trailers'));
+                }, false);
+            });
+
+            var cachedNow = getCachedVideos(card);
+            if (cachedNow !== null) {
+                updateBtnLabel(cachedNow);
+            } else if (isPrefetchEnabled()) {
+                var bgReq = new Lampa.Reguest();
+                Api.videos(bgReq, card, function (res) {
+                    updateBtnLabel(res.results || []);
+                }, function () {}, true);
+            }
+
+            var nativeTrailer = container.find('.view--trailer');
+            if (nativeTrailer && nativeTrailer.length && nativeTrailer.after) {
+                nativeTrailer.after(btn);
+            } else {
+                container.append(btn);
+            }
+        });
+    }
+
+    function bindStorageListener() {
+        if (!Lampa.Storage || !Lampa.Storage.listener || !Lampa.Storage.listener.follow) return;
+        Lampa.Storage.listener.follow('change', function (e) {
+            if (!e || !e.name) return;
+            if (e.name === 'language' || e.name === 'tmdb_lang' || e.name.indexOf('ft_') === 0) {
+                if (e.name !== 'ft_watched_ids') {
+                    clearAllCaches(false);
+                }
+                if (e.name === 'ft_hide_cub_menu') {
+                    syncDuplicateMenuVisibility();
+                }
+            }
+        });
+    }
+
+    function startPlugin() {
+        window.plugin_trailers_free_ready = true;
+
+        if (Lampa.Manifest && Object.prototype.toString.call(Lampa.Manifest.plugins) === '[object Array]') {
+            Lampa.Manifest.plugins.push({
+                type: 'video',
+                version: PLUGIN_VERSION,
+                name: 'Trailers Free',
+                description: 'Standalone TMDB + KinoCheck trailers plugin without CUB',
+                component: 'trailers_free_main'
+            });
+        }
+
+        Lampa.Component.add('trailers_free_main', MainComponent);
+        Lampa.Component.add('trailers_free_full', FullComponent);
+
+        Lampa.Template.add('free_trailer_card', '' +
+            '<div class="card selector card--free-trailer layer--render layer--visible">' +
+                '<div class="card__view">' +
+                    '<img src="./img/img_load.svg" class="card__img">' +
+                    '<div class="ft-badges-top">' +
+                        '<span class="ft-badge ft-badge-type"></span>' +
+                        '<span class="ft-badge ft-badge-rate"></span>' +
+                    '</div>' +
+                    '<div class="ft-badges-bottom">' +
+                        '<span class="ft-badge ft-badge-lang"></span>' +
+                        '<span class="ft-badge ft-badge-watched">&#10003;</span>' +
+                    '</div>' +
+                    '<div class="card__promo">' +
+                        '<div class="card__promo-text">' +
+                            '<div class="card__title"></div>' +
+                        '</div>' +
+                        '<div class="card__details"></div>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="card__play">' +
+                    '<img src="./img/icons/player/play.svg">' +
+                '</div>' +
+            '</div>'
+        );
+
+        Lampa.Template.add('free_trailer_style', '' +
+            '<style>' +
+                '.ft-hidden-dup{display:none!important;}' +
+                '.card.card--free-trailer,.card-more.more--free-trailers{width:25.7em;}' +
+                '.card.card--free-trailer .card__view{padding-bottom:56%;margin-bottom:0;position:relative;}' +
+                '.card.card--free-trailer .card__details{margin-top:0.8em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}' +
+                '.card.card--free-trailer .card__play{position:absolute;top:1.4em;left:1.5em;background:#000000;opacity:0.75;width:2.2em;height:2.2em;border-radius:100%;text-align:center;padding-top:0.6em;}' +
+                '.card.card--free-trailer.focus .card__play{background:#e50914;opacity:1;}' +
+                '.card.card--free-trailer .card__play img{width:0.9em;height:1em;}' +
+                '.ft-badges-top{position:absolute;top:0.6em;right:0.6em;display:-webkit-box;display:-webkit-flex;display:flex;z-index:2;}' +
+                '.ft-badges-bottom{position:absolute;bottom:0.6em;right:0.6em;display:-webkit-box;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;z-index:2;}' +
+                '.ft-badge{background:#141414;color:#ffffff;font-size:0.75em;font-weight:700;padding:0.18em 0.45em;border-radius:0.25em;margin-left:0.35em;line-height:1.2;}' +
+                '.ft-badge-type{background:#1e4d8c;}' +
+                '.ft-badge-rate{background:#1b1b1b;color:#f5c518;}' +
+                '.ft-badge-lang:empty{display:none;}' +
+                '.ft-badge-lang--ok{background:#1f6f3d;color:#ffffff;}' +
+                '.ft-badge-lang--alt{background:#6e5614;color:#ffffff;}' +
+                '.ft-badge-lang--none{background:#3a3a3a;color:#999999;}' +
+                '.ft-badge-watched{display:none;background:#2e7d32;color:#ffffff;}' +
+                '.ft-badge-watched--on{display:inline-block;}' +
+                '.ft-endscreen{position:fixed;top:0;left:0;right:0;bottom:0;z-index:999;display:-webkit-box;display:-webkit-flex;display:flex;-webkit-align-items:center;align-items:center;-webkit-justify-content:center;justify-content:center;background:#0b0c10;padding:1.5em;overflow:hidden;}' +
+                '.ft-endscreen__bg{position:absolute;top:-5%;left:-5%;width:110%;height:110%;background-size:cover;background-position:center;opacity:0.32;-webkit-filter:blur(16px);filter:blur(16px);}' +
+                '.ft-endscreen--lite .ft-endscreen__bg{-webkit-filter:none;filter:none;opacity:0.22;}' +
+                '.ft-endscreen__shade{position:absolute;top:0;left:0;right:0;bottom:0;background:radial-gradient(circle at center,rgba(11,12,16,0.55) 0%,rgba(11,12,16,0.94) 100%);}' +
+                '.ft-endscreen__box{position:relative;z-index:2;width:100%;max-width:46em;background:rgba(20,22,29,0.88);border:1px solid rgba(255,255,255,0.12);border-radius:1em;padding:1.8em;color:#fff;}' +
+                '.ft-endscreen__head{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-align-items:flex-start;align-items:flex-start;margin-bottom:1.2em;}' +
+                '.ft-endscreen__poster{width:7.5em;-webkit-flex-shrink:0;flex-shrink:0;margin-right:1.4em;border-radius:0.5em;overflow:hidden;background:#1a1d26;}' +
+                '.ft-endscreen__poster img{display:block;width:100%;height:auto;}' +
+                '.ft-endscreen__info{min-width:0;-webkit-box-flex:1;flex:1;}' +
+                '.ft-endscreen__eyebrow{font-size:0.78em;letter-spacing:0.12em;text-transform:uppercase;color:#e50914;font-weight:700;margin-bottom:0.35em;}' +
+                '.ft-endscreen__title{font-size:1.75em;font-weight:700;line-height:1.2;margin-bottom:0.35em;}' +
+                '.ft-endscreen__meta{font-size:0.95em;color:rgba(255,255,255,0.75);margin-bottom:0.5em;}' +
+                '.ft-endscreen__reactions{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;margin-bottom:0.55em;}' +
+                '.ft-endscreen__react{background:rgba(255,255,255,0.1);border-radius:0.4em;padding:0.2em 0.55em;font-size:0.85em;margin-right:0.45em;margin-bottom:0.3em;}' +
+                '.ft-endscreen__descr{font-size:0.92em;line-height:1.4;color:rgba(255,255,255,0.72);max-height:4.2em;overflow:hidden;}' +
+                '.ft-endscreen__countdown{font-size:0.88em;color:#f5c518;min-height:1.3em;margin-bottom:0.8em;}' +
+                '.ft-endscreen__actions{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;margin:-0.35em;}' +
+                '.ft-endscreen__btn{margin:0.35em;padding:0.75em 1.2em;border-radius:0.55em;background:rgba(255,255,255,0.12);color:#fff;font-size:0.95em;font-weight:600;cursor:pointer;border:2px solid transparent;}' +
+                '.ft-endscreen__btn--primary{background:#e50914;color:#fff;}' +
+                '.ft-endscreen__btn.focus,.ft-endscreen__btn:hover{background:#fff;color:#111;border-color:#fff;}' +
+                '@media screen and (max-width:680px){.ft-endscreen__box{padding:1.2em;}.ft-endscreen__poster{width:5em;margin-right:0.9em;}.ft-endscreen__title{font-size:1.3em;}.ft-endscreen__btn{width:100%;text-align:center;}}' +
+                '.card-more.more--free-trailers .card-more__box{padding-bottom:56%;}' +
+                '.category-full--free-trailers .card{margin-bottom:1.5em;width:33.3%;}' +
+                '@media screen and (max-width:767px){.category-full--free-trailers .card{width:50%;}}' +
+                '@media screen and (max-width:400px){.category-full--free-trailers .card{width:100%;}}' +
+            '</style>'
+        );
+
+        try { registerSettings(); } catch (e) {}
+        try { bindFullPageIntegration(); } catch (e) {}
+        try { bindStorageListener(); } catch (e) {}
+        try { bindPlayerEndScreen(); } catch (e) {}
+
+        function add() {
+            if ($('.menu .menu__item--free-trailers').length) return;
+            var title = getMenuTitle();
+            var button = $('<li class="menu__item menu__item--free-trailers selector">' +
+                '<div class="menu__ico">' +
+                    '<svg height="70" viewBox="0 0 80 70" fill="none" xmlns="http://www.w3.org/2000/svg">' +
+                        '<path fill-rule="evenodd" clip-rule="evenodd" d="M71.2555 2.08955C74.6975 3.2397 77.4083 6.62804 78.3283 10.9306C80 18.7291 80 35 80 35C80 35 80 51.2709 78.3283 59.0694C77.4083 63.372 74.6975 66.7603 71.2555 67.9104C65.0167 70 40 70 40 70C40 70 14.9833 70 8.74453 67.9104C5.3025 66.7603 2.59172 63.372 1.67172 59.0694C0 51.2709 0 35 0 35C0 35 0 18.7291 1.67172 10.9306C2.59172 6.62804 5.3025 3.2395 8.74453 2.08955C14.9833 0 40 0 40 0C40 0 65.0167 0 71.2555 2.08955ZM55.5909 35.0004L29.9773 49.5714V20.4286L55.5909 35.0004Z" fill="currentColor"/>' +
+                    '</svg>' +
+                '</div>' +
+                '<div class="menu__text">' + title + '</div>' +
+            '</li>');
+
+            button.on('hover:enter', function () {
+                Lampa.Activity.push({
+                    url: '',
+                    title: getMenuTitle(),
+                    component: 'trailers_free_main',
+                    page: 1
+                });
+            });
+
+            $('.menu .menu__list').eq(0).append(button);
+            $('body').append(Lampa.Template.get('free_trailer_style', {}, true));
+            syncDuplicateMenuVisibility();
+            setTimeout(syncDuplicateMenuVisibility, 1500);
+            setTimeout(syncDuplicateMenuVisibility, 4000);
+        }
+
+        if (window.appready) {
+            add();
+        } else {
+            Lampa.Listener.follow('app', function (e) {
+                if (e.type === 'ready') add();
+            });
+        }
+    }
+
+    if (typeof module !== 'undefined' && module.exports) {
+        module.exports = {
+            Api: Api,
+            startPlugin: startPlugin,
+            showEndScreen: showEndScreen,
+            closeEndScreen: closeEndScreen,
+            openMoviePage: openMoviePage,
+            addCardToWatchLater: addCardToWatchLater
+        };
+    }
+
+    if (!window.plugin_trailers_free_ready) startPlugin();
 })();
