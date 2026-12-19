@@ -134,6 +134,10 @@
     return 'lumio';
   }
   function compactMobileEnabled() { return get('nova_lumio_compact_mobile', true) !== false; }
+  function unwatchedChipEnabled() { return get('nova_lumio_unwatched_chip', true) !== false; }
+  function reverseChipEnabled() { return get('nova_lumio_reverse_chip', true) !== false; }
+  var ui_unwatched_only = false;
+  var ui_reverse_order = false;
 
   function liteMode() {
     var mode = String(get('nova_lumio_lite', 'auto') || 'auto');
@@ -285,6 +289,17 @@
     nova_skin_copy_link: { ru: 'Копировать ссылку на видео', uk: 'Копіювати посилання на відео', en: 'Copy video link' },
     nova_skin_clear_marks: { ru: 'Очистить все метки', uk: 'Очистити всі мітки', en: 'Clear all marks' },
     nova_skin_clear_times: { ru: 'Очистить все тайм-коды', uk: 'Очистити всі тайм-коди', en: 'Clear all timecodes' },
+    nova_skin_voice_sub_action: { ru: 'Подписаться на перевод', uk: 'Підписатися на переклад', en: 'Subscribe to translation' },
+    nova_skin_voice_sub_ok: { ru: 'Вы успешно подписались', uk: 'Ви успішно підписалися', en: 'Subscribed successfully' },
+    nova_skin_voice_sub_err: { ru: 'Возникла ошибка', uk: 'Виникла помилка', en: 'An error occurred' },
+    nova_skin_open_folder: { ru: 'Открыть', uk: 'Відкрити', en: 'Open' },
+    nova_skin_mark_upto: { ru: 'Отметить до этой серии', uk: 'Позначити до цієї серії', en: 'Mark up to this episode' },
+    nova_skin_reverse_chip: { ru: 'Сначала новые', uk: 'Спочатку нові', en: 'Newest first' },
+    nova_skin_set_reverse: { ru: 'Кнопка «Сначала новые»', uk: 'Кнопка «Спочатку нові»', en: 'Newest first button' },
+    nova_skin_set_reverse_descr: { ru: 'Показывать в сериале кнопку обратного порядка серий', uk: 'Показувати в серіалі кнопку зворотного порядку серій', en: 'Show a chip in series to reverse episode order' },
+    nova_skin_unwatched_chip: { ru: 'Непросмотренные', uk: 'Непереглянуті', en: 'Unwatched' },
+    nova_skin_set_unwatched: { ru: 'Фильтр непросмотренных', uk: 'Фільтр непереглянутих', en: 'Unwatched filter' },
+    nova_skin_set_unwatched_descr: { ru: 'Показывать в сериале кнопку скрытия просмотренных серий', uk: 'Показувати в серіалі кнопку приховування переглянутих серій', en: 'Show a chip in series to hide watched episodes' },
     nova_skin_set_lite: { ru: 'Режим производительности', uk: 'Режим продуктивності', en: 'Performance mode' },
     nova_skin_set_lite_descr: { ru: 'Лёгкий режим убирает тени, анимации и тяжёлый рендер на Smart TV', uk: 'Легкий режим прибирає тіні, анімації та важкий рендер на Smart TV', en: 'Lite mode disables shadows, animations and heavy effects on Smart TV' },
     nova_skin_lite_auto: { ru: 'Авто (по настройке Lampa)', uk: 'Авто (за налаштуванням Lampa)', en: 'Auto (follows Lampa)' },
@@ -392,13 +407,13 @@
   var QUALITY_TTL = 604800000;
 
   function qualityBox() {
-    var all = cached('nova_source_quality', 500, {});
+    var all = cached('nova_lumio_source_quality', 500, {});
     var key;
 
     for (key in all) {
       if (typeof all[key] === 'string') {
         all = {};
-        save('nova_source_quality', all);
+        save('nova_lumio_source_quality', all);
         break;
       }
     }
@@ -433,7 +448,7 @@
     mine.list[name] = label;
     mine.t = Date.now();
     all[id] = mine;
-    save('nova_source_quality', all);
+    save('nova_lumio_source_quality', all);
   }
 
   var PROBE_ALLY_KEYS = ['z01_probe'];
@@ -456,7 +471,7 @@
   }
 
   function probeCache(id) {
-    var all = cached('nova_probe', 2000, {});
+    var all = cached('nova_lumio_probe', 2000, {});
     var mine = all[id];
     if (!mine || typeof mine !== 'object' || !mine.list) {
       mine = { time: Date.now(), list: {} };
@@ -483,11 +498,11 @@
   function probeSave(id, name, state, count) {
     if (!id || !name) return;
     probe_saves++;
-    var all = cached('nova_probe', 2000, {});
+    var all = cached('nova_lumio_probe', 2000, {});
     var mine = probeCache(id);
     mine.list[name] = { s: state, c: count || 0, t: Date.now() };
     all[id] = mine;
-    save('nova_probe', all);
+    save('nova_lumio_probe', all);
   }
 
   function splitSourceName(name) {
@@ -2062,23 +2077,6 @@
   }
 
   function readLumioCard(origin, index) {
-    var line = origin.find('.time-line').first();
-    var hash = line.attr('data-hash') || '';
-    var percent = 0;
-
-    if (hash) {
-      try { percent = Lampa.Timeline.view(hash).percent || 0; } catch (e) { percent = 0; }
-    }
-    if (!percent) {
-      var progBar = origin.find('.lumio-prestige__progress i').first();
-      var rawStyle = progBar.length ? (progBar.attr('style') || '') : (line.children('div').first().attr('style') || '');
-      var raw = rawStyle.match(/([\d.]+)%/);
-      if (raw) percent = parseFloat(raw[1]) || 0;
-    }
-    if (percent > 0 && !line.length) {
-      line = synthTimeLine(percent);
-    }
-
     var isVoiceFolder = origin.find('.lumio-prestige__media--voice,.nexus-badge--voice').length > 0;
     var isEpisode = origin.hasClass('nexus-episode-card') || origin.find('.lumio-prestige__media--episode').length > 0;
     var isFolder = isVoiceFolder && !isEpisode;
@@ -2098,8 +2096,39 @@
     var mediaEl = origin.find('.lumio-prestige__media').first();
     var bgUrl = extractBgUrl(mediaEl);
     var picImg = origin.find('.lumio-prestige__media img').first();
-    var viewed = origin.find('.nexus-progress--done,.online-prestige__viewed').length > 0 || percent >= SEEN_PERCENT;
+    var titleTxt = origin.find('.lumio-prestige__title').text().trim();
     var soon = soonCard(origin);
+
+    var line = origin.find('.time-line').first();
+    var hash = line.attr('data-hash') || '';
+    var tempItem = {
+      hash: hash,
+      num: epNum || index + 1,
+      title: titleTxt,
+      voice: voiceTxt || (groups && groups.voice && groups.voice.subtitle) || '',
+      folder: isFolder
+    };
+    if (!hash && !isFolder) hash = resolveLumioHash(tempItem);
+    var beholdHash = !isFolder ? resolveLumioBeholdHash(tempItem) : '';
+
+    var percent = 0;
+    if (hash) {
+      var tlView = viewLumioTimeline(tempItem, hash);
+      percent = (tlView && tlView.percent) || 0;
+    }
+    if (!percent) {
+      var progBar = origin.find('.lumio-prestige__progress i').first();
+      var rawStyle = progBar.length ? (progBar.attr('style') || '') : (line.children('div').first().attr('style') || '');
+      var raw = rawStyle.match(/([\d.]+)%/);
+      if (raw) percent = parseFloat(raw[1]) || 0;
+    }
+    if (percent > 0 && !line.length) {
+      line = synthTimeLine(percent);
+    }
+
+    var viewedCache = cached('online_view', 5000, []);
+    var inViewedCache = !!(beholdHash && Array.isArray(viewedCache) && viewedCache.indexOf(beholdHash) !== -1);
+    var viewed = inViewedCache || origin.find('.nexus-progress--done,.online-prestige__viewed').length > 0 || percent >= SEEN_PERCENT;
 
     return {
       origin: origin,
@@ -2108,12 +2137,16 @@
       soon: soon,
       percent: percent,
       hash: hash,
+      beholdHash: beholdHash,
+      voice: tempItem.voice,
       line: line,
       viewed: viewed,
       num: epNum || index + 1,
       numbered: epNum > 0,
-      title: origin.find('.lumio-prestige__title').text().trim(),
+      title: titleTxt,
       meta: meta,
+      _audioMeta: audioTxt,
+      _infoMeta: infoTxt,
       time: soon ? rawBadge : (rawTime || (isFolder ? '' : fallbackTime())),
       quality: soon ? '' : (isFolder ? '' : (shortQuality(rawBadge) || rawBadge || fallbackQuality(origin))),
       picture: picImg,
@@ -2327,61 +2360,177 @@
     if (item.hash) return item.hash;
     try {
       if (!Lampa.Utils || typeof Lampa.Utils.hash !== 'function' || !movie) return '';
-      var baseName = movie.original_title || movie.original_name || movie.title || movie.name || movie.id || '';
-      if (!baseName) return '';
-      if (serial) {
+      var isTv = serial || !!(movie.name || movie.number_of_seasons);
+      if (isTv) {
+        var serialName = movie.original_name || movie.original_title || movie.name || movie.title || movie.id || '';
+        if (!serialName) return '';
         var seasonNum = seasonNumber() || 1;
         var epNum = item.num || 1;
-        return Lampa.Utils.hash([seasonNum, seasonNum > 10 ? ':' : '', epNum, baseName].join(''));
+        return Lampa.Utils.hash([seasonNum, seasonNum > 10 ? ':' : '', epNum, serialName].join(''));
       }
-      return Lampa.Utils.hash(baseName);
+      var movieName = movie.original_title || movie.original_name || movie.title || movie.name || movie.id || '';
+      if (!movieName) return '';
+      return Lampa.Utils.hash(movieName);
     } catch (e) {
       return '';
     }
   }
 
-  function setLumioItemMark(item, markViewed, resetTimeOnly) {
+  function viewLumioTimeline(item, hash) {
+    if (!hash || !Lampa.Timeline || typeof Lampa.Timeline.view !== 'function') return null;
+    try {
+      var meta = null;
+      if (typeof Lampa.Timeline.link === 'function' && movie) {
+        var isTv = serial || !!(movie.name || movie.number_of_seasons);
+        var sNum = isTv ? (seasonNumber() || 1) : 0;
+        var eNum = isTv && item ? (item.num || 0) : 0;
+        meta = Lampa.Timeline.link(movie, sNum, eNum);
+      }
+      return meta ? Lampa.Timeline.view(hash, meta) : Lampa.Timeline.view(hash);
+    } catch (e) {
+      try { return Lampa.Timeline.view(hash); } catch (err) { return null; }
+    }
+  }
+
+  function resolveLumioBeholdHash(item) {
+    if (!item) return '';
+    if (item.beholdHash) return item.beholdHash;
+    try {
+      if (!Lampa.Utils || typeof Lampa.Utils.hash !== 'function' || !movie) return item.hash || '';
+      var isTv = serial || !!(movie.name || movie.number_of_seasons);
+      var baseName = isTv
+        ? (movie.original_name || movie.original_title || movie.name || movie.title || movie.id || '')
+        : (movie.original_title || movie.original_name || movie.title || movie.name || movie.id || '');
+      if (!baseName) return item.hash || '';
+      var voiceName = item.voice || (groups && groups.voice && groups.voice.subtitle) || item.title || '';
+      if (isTv) {
+        var seasonNum = seasonNumber() || 1;
+        var epNum = item.num || 1;
+        return Lampa.Utils.hash([seasonNum, seasonNum > 10 ? ':' : '', epNum, baseName, voiceName].join(''));
+      }
+      return Lampa.Utils.hash(baseName + voiceName);
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function markLumioItem(item) {
     if (!item) return;
     var hash = resolveLumioHash(item);
+    var bhash = resolveLumioBeholdHash(item);
     if (hash) item.hash = hash;
+    if (bhash) item.beholdHash = bhash;
 
-    var nextPercent = markViewed ? 100 : 0;
-    item.viewed = !!markViewed;
-    item.percent = nextPercent;
+    try {
+      var viewed = cached('online_view', 5000, []);
+      if (Array.isArray(viewed) && bhash && viewed.indexOf(bhash) === -1) {
+        viewed.push(bhash);
+        save('online_view', viewed);
+      }
+    } catch (e) {}
 
-    if (hash && Lampa.Timeline && typeof Lampa.Timeline.update === 'function') {
-      try {
-        var cur = (typeof Lampa.Timeline.view === 'function' ? Lampa.Timeline.view(hash) : null) || {};
-        Lampa.Timeline.update({
-          hash: hash,
-          percent: nextPercent,
-          time: markViewed ? (cur.duration || cur.time || 0) : 0,
-          duration: cur.duration || 0
-        });
-      } catch (e) {}
-    }
-
+    item.viewed = true;
     if (item.origin && item.origin.length) {
       try {
         var prog = item.origin.find('.lumio-prestige__progress').first();
         var bar = prog.find('i').first();
-        if (markViewed) {
-          prog.addClass('nexus-progress--visible nexus-progress--done');
-          if (bar.length) bar.attr('style', 'width:100%');
-        } else {
-          prog.removeClass('nexus-progress--done nexus-progress--visible');
+        prog.addClass('nexus-progress--visible nexus-progress--done');
+        if (bar.length && item.percent < SEEN_PERCENT) bar.attr('style', 'width:100%');
+      } catch (e) {}
+    }
+  }
+
+  function unmarkLumioItem(item) {
+    if (!item) return;
+    var bhash = resolveLumioBeholdHash(item);
+    if (bhash) item.beholdHash = bhash;
+
+    try {
+      var viewed = cached('online_view', 5000, []);
+      if (Array.isArray(viewed) && bhash) {
+        var idx = viewed.indexOf(bhash);
+        if (idx !== -1) {
+          viewed.splice(idx, 1);
+          save('online_view', viewed);
+        }
+      }
+    } catch (e) {}
+
+    item.viewed = false;
+    if (item.percent >= SEEN_PERCENT) {
+      item.percent = 0;
+      var hash = resolveLumioHash(item);
+      if (hash && Lampa.Timeline && typeof Lampa.Timeline.update === 'function') {
+        try {
+          var cur = (typeof Lampa.Timeline.view === 'function' ? Lampa.Timeline.view(hash) : null) || {};
+          Lampa.Timeline.update({ hash: hash, percent: 0, time: 0, duration: cur.duration || 0 });
+        } catch (e) {}
+      }
+      item.line = $('<div class="time-line"><div style="width:0%"></div></div>');
+    }
+    if (item.origin && item.origin.length) {
+      try {
+        var prog = item.origin.find('.lumio-prestige__progress').first();
+        prog.removeClass('nexus-progress--done');
+        if (!item.percent) {
+          prog.removeClass('nexus-progress--visible');
+          var bar = prog.find('i').first();
           if (bar.length) bar.attr('style', 'width:0%');
         }
       } catch (e) {}
     }
-
-    item.line = markViewed ? synthTimeLine(100) : $('<div class="time-line"><div style="width:0%"></div></div>');
   }
 
-  function launchLumioWithIntercept(item, mode) {
+  function timeclearLumioItem(item) {
+    if (!item) return;
+    var hash = resolveLumioHash(item);
+    if (hash) item.hash = hash;
+    item.percent = 0;
+    var bhash = resolveLumioBeholdHash(item);
+    var inViewed = false;
+    try {
+      var viewed = cached('online_view', 5000, []);
+      if (Array.isArray(viewed) && bhash && viewed.indexOf(bhash) !== -1) inViewed = true;
+    } catch (e) {}
+    item.viewed = inViewed;
+
+    if (hash && Lampa.Timeline && typeof Lampa.Timeline.update === 'function') {
+      try {
+        Lampa.Timeline.update({ hash: hash, percent: 0, time: 0, duration: 0 });
+      } catch (e) {}
+    }
+    if (item.origin && item.origin.length) {
+      try {
+        var prog = item.origin.find('.lumio-prestige__progress').first();
+        var bar = prog.find('i').first();
+        prog.removeClass('nexus-progress--visible nexus-progress--done');
+        if (bar.length) bar.attr('style', 'width:0%');
+      } catch (e) {}
+    }
+    item.line = $('<div class="time-line"><div style="width:0%"></div></div>');
+  }
+
+  function runLumioPlayerAs(item, playerName) {
     if (!item || !item.origin || !item.origin.length) return;
-    if (!window.Lampa || !Lampa.Player || typeof Lampa.Player.play !== 'function') {
-      if (mode !== 'copy_url') play(item);
+    if (window.Lampa && Lampa.Player && typeof Lampa.Player.runas === 'function') {
+      try {
+        Lampa.Player.runas(playerName);
+        play(item);
+        return;
+      } catch (e) {}
+    }
+    play(item);
+  }
+
+  var cancelStreamResolve = null;
+
+  function resolveLumioStreamUrl(item, callback) {
+    if (typeof cancelStreamResolve === 'function') {
+      try { cancelStreamResolve(); } catch (e) {}
+      cancelStreamResolve = null;
+    }
+    if (!item || !item.origin || !item.origin.length || !window.Lampa || !Lampa.Player || typeof Lampa.Player.play !== 'function') {
+      if (callback) callback(null);
       return;
     }
 
@@ -2394,147 +2543,93 @@
       if (done) return;
       done = true;
       clearTimeout(timerId);
-      try {
-        if (Lampa.Player.play === interceptPlay) Lampa.Player.play = origPlay;
-      } catch (e) {}
-      try {
-        if (origPlaylist && Lampa.Player.playlist === interceptPlaylist) Lampa.Player.playlist = origPlaylist;
-      } catch (e) {}
+      if (cancelStreamResolve === restorePlayer) cancelStreamResolve = null;
+      try { if (Lampa.Player.play === interceptPlay) Lampa.Player.play = origPlay; } catch (e) {}
+      try { if (origPlaylist && Lampa.Player.playlist === interceptPlaylist) Lampa.Player.playlist = origPlaylist; } catch (e) {}
     }
+    cancelStreamResolve = restorePlayer;
 
-    function interceptPlaylist() {
-      if (mode === 'copy_url') return;
-      return origPlaylist.apply(Lampa.Player, arguments);
-    }
+    function interceptPlaylist() { return; }
 
     function interceptPlay(playData) {
       restorePlayer();
-      if (mode === 'copy_url') {
-        var link = playData && playData.url ? String(playData.url) : '';
-        if (link && Lampa.Utils && typeof Lampa.Utils.copyTextToClipboard === 'function') {
-          try {
-            Lampa.Utils.copyTextToClipboard(link, function () {
-              if (Lampa.Noty) Lampa.Noty.show(text('copy_secuses', 'nova_skin_copied'));
-            });
-          } catch (e) {}
-        } else if (Lampa.Noty) {
-          Lampa.Noty.show(text('copy_error', 'nova_skin_unknown'));
-        }
-        return;
+      if (callback) {
+        callback({
+          file: playData && playData.url ? String(playData.url) : '',
+          quality: (playData && playData.quality && typeof playData.quality === 'object' && Object.keys(playData.quality).length) ? playData.quality : null
+        });
       }
-
-      if (mode === 'android' || mode === 'inner' || mode === 'webos' || mode === 'tizen' || mode === 'ios' || mode === 'nw') {
-        var prevPlayer = null;
-        var hasStorage = Lampa.Storage && typeof Lampa.Storage.field === 'function';
-        if (hasStorage) {
-          try { prevPlayer = Lampa.Storage.get('player', ''); } catch (e) {}
-          try { Lampa.Storage.set('player', mode, true); } catch (e) {
-            try { Lampa.Storage.set('player', mode); } catch (err) {}
-          }
-        }
-        var res;
-        try {
-          res = origPlay.apply(Lampa.Player, arguments);
-        } finally {
-          if (hasStorage) {
-            setTimeout(function () {
-              try {
-                if (prevPlayer) Lampa.Storage.set('player', prevPlayer, true);
-              } catch (e) {}
-            }, 400);
-          }
-        }
-        return res;
-      }
-
-      return origPlay.apply(Lampa.Player, arguments);
     }
 
     try {
       Lampa.Player.play = interceptPlay;
-      if (mode === 'copy_url' && typeof origPlaylist === 'function') {
-        Lampa.Player.playlist = interceptPlaylist;
-      }
+      if (typeof origPlaylist === 'function') Lampa.Player.playlist = interceptPlaylist;
     } catch (e) {
       restorePlayer();
-      if (mode === 'copy_url') {
-        try { if (Lampa.Noty) Lampa.Noty.show(text('copy_error', 'nova_skin_unknown')); } catch (err) {}
-      } else {
-        play(item);
-      }
+      if (callback) callback(null);
       return;
     }
-    timerId = setTimeout(restorePlayer, 10000);
+
+    timerId = setTimeout(function () {
+      restorePlayer();
+      if (callback) callback(null);
+    }, 10000);
     play(item);
   }
 
-  function detectExternalPlayerOption() {
-    try {
-      if (Lampa.Platform && typeof Lampa.Platform.is === 'function') {
-        if (Lampa.Platform.is('android')) return { title: 'Запустить плеер - Android', mode: 'android' };
-        if (Lampa.Platform.is('webos')) return { title: 'Запустить плеер - WebOS', mode: 'webos' };
-        if (Lampa.Platform.is('tizen')) return { title: 'Запустить плеер - Tizen', mode: 'tizen' };
-        if (Lampa.Platform.is('apple_tv') || Lampa.Platform.is('ios')) return { title: 'Запустить плеер - Apple', mode: 'ios' };
-        if (Lampa.Platform.is('nw') || Lampa.Platform.is('electron')) return { title: 'Запустить плеер - Системный', mode: 'nw' };
+  function copyLinkWithQualityPicker(extra, activeCtrl) {
+    var restore = function () {
+      try { Lampa.Controller.toggle(activeCtrl || 'content'); } catch (e) {}
+    };
+    var doCopy = function (url) {
+      if (!url || !Lampa.Utils || typeof Lampa.Utils.copyTextToClipboard !== 'function') {
+        try { if (Lampa.Noty) Lampa.Noty.show(text('copy_error', 'nova_skin_unknown')); } catch (e) {}
+        return;
       }
-    } catch (e) {}
-    return null;
+      try {
+        Lampa.Utils.copyTextToClipboard(String(url), function () {
+          try { if (Lampa.Noty) Lampa.Noty.show(text('copy_secuses', 'nova_skin_copied')); } catch (e) {}
+        }, function () {
+          try { if (Lampa.Noty) Lampa.Noty.show(text('copy_error', 'nova_skin_unknown')); } catch (e) {}
+        });
+      } catch (e) {}
+    };
+
+    if (!extra || (!extra.file && !extra.quality)) {
+      try { if (Lampa.Noty) Lampa.Noty.show(text('copy_error', 'nova_skin_unknown')); } catch (e) {}
+      return;
+    }
+    if (extra.quality) {
+      var qual = [];
+      for (var q in extra.quality) {
+        if (extra.quality.hasOwnProperty(q) && extra.quality[q]) {
+          qual.push({ title: q, file: extra.quality[q] });
+        }
+      }
+      if (qual.length > 1) {
+        try {
+          Lampa.Select.show({
+            title: text('settings_server_links', 'nova_skin_copy_link'),
+            items: qual,
+            onBack: restore,
+            onSelect: function (b) {
+              restore();
+              if (b && b.file) doCopy(b.file);
+            }
+          });
+          return;
+        } catch (e) {}
+      } else if (qual.length === 1) {
+        return doCopy(qual[0].file);
+      }
+    }
+    doCopy(extra.file);
   }
 
   function openLumioCardMenu(item) {
     if (!item) return;
     var activeCtrl;
     try { activeCtrl = Lampa.Controller.enabled().name; } catch (e) { activeCtrl = 'content'; }
-
-    var menu = [];
-    var extPlayer = detectExternalPlayerOption();
-    if (extPlayer) {
-      menu.push({
-        title: extPlayer.title,
-        action: 'player_ext',
-        playerMode: extPlayer.mode
-      });
-    }
-    menu.push({
-      title: 'Запустить плеер - Lampa',
-      action: 'player_lampa'
-    });
-
-    menu.push({
-      title: text('player_video', 'nova_skin_video_sep'),
-      separator: true
-    });
-
-    menu.push({
-      title: text('time_mark', 'nova_skin_mark'),
-      action: 'mark'
-    });
-    menu.push({
-      title: text('time_unmark', 'nova_skin_unmark'),
-      action: 'unmark'
-    });
-    menu.push({
-      title: text('time_reset', 'nova_skin_reset_time'),
-      action: 'reset_time'
-    });
-    menu.push({
-      title: text('copy_link', 'nova_skin_copy_link'),
-      action: 'copy_url'
-    });
-
-    menu.push({
-      title: text('more', 'nova_skin_more_sep'),
-      separator: true
-    });
-
-    menu.push({
-      title: text('time_clear_marks', 'nova_skin_clear_marks'),
-      action: 'clear_marks'
-    });
-    menu.push({
-      title: text('time_clear_all', 'nova_skin_clear_times'),
-      action: 'clear_times'
-    });
 
     var restore = function () {
       try { Lampa.Controller.toggle(activeCtrl || 'content'); } catch (e) {}
@@ -2543,33 +2638,160 @@
       }
     };
 
+    if (item.folder) {
+      var folderMenu = [{ title: label('nova_skin_open_folder'), open_folder: true }];
+      var folderVoice = item.voice || item.title || '';
+      try {
+        if (Lampa.Account && typeof Lampa.Account.logged === 'function' && Lampa.Account.logged() &&
+            typeof Lampa.Account.subscribeToTranslation === 'function' && serial && folderVoice) {
+          folderMenu.push({ title: text('lampac_voice_subscribe', 'nova_skin_voice_sub_action'), subscribe: true });
+        }
+      } catch (e) {}
+      try {
+        Lampa.Select.show({
+          title: text('title_action', 'nova_skin_action'),
+          items: folderMenu,
+          onBack: restore,
+          onSelect: function (a) {
+            restore();
+            if (!a) return;
+            if (a.open_folder) {
+              play(item);
+            } else if (a.subscribe) {
+              try {
+                Lampa.Account.subscribeToTranslation({
+                  card: movie,
+                  season: seasonNumber() || 1,
+                  episode: 1,
+                  voice: folderVoice
+                }, function () {
+                  try { if (Lampa.Noty) Lampa.Noty.show(text('lampac_voice_success', 'nova_skin_voice_sub_ok')); } catch (e) {}
+                }, function () {
+                  try { if (Lampa.Noty) Lampa.Noty.show(text('lampac_voice_error', 'nova_skin_voice_sub_err')); } catch (e) {}
+                });
+              } catch (e) {}
+            }
+          }
+        });
+      } catch (e) {}
+      return;
+    }
+
+    var menu = [];
+    var launchPrefix = tr('player_lauch') || 'Запустить плеер';
+
+    try {
+      if (Lampa.Platform && typeof Lampa.Platform.is === 'function') {
+        if (Lampa.Platform.is('webos')) {
+          menu.push({ title: launchPrefix + ' - Webos', player: 'webos' });
+        }
+        if (Lampa.Platform.is('android')) {
+          menu.push({ title: launchPrefix + ' - Android', player: 'android' });
+        }
+      }
+    } catch (e) {}
+
+    menu.push({ title: launchPrefix + ' - Lampa', player: 'lampa' });
+
+    menu.push({ title: text('lampac_video', 'nova_skin_video_sep'), separator: true });
+    menu.push({ title: text('torrent_parser_label_title', 'nova_skin_mark'), mark: true });
+    menu.push({ title: text('torrent_parser_label_cancel_title', 'nova_skin_unmark'), unmark: true });
+    menu.push({ title: text('time_reset', 'nova_skin_reset_time'), timeclear: true });
+    menu.push({ title: text('copy_link', 'nova_skin_copy_link'), copylink: true });
+
+    var ctxParams = {
+      html: item.origin,
+      element: {
+        title: item.title,
+        season: serial ? (seasonNumber() || 1) : undefined,
+        episode: serial ? item.num : undefined,
+        translate_voice: item.voice || (groups && groups.voice && groups.voice.subtitle) || '',
+        translate_episode_end: serial ? items.length : undefined,
+        mark: function () { markLumioItem(item); refreshMarks(); },
+        unmark: function () { unmarkLumioItem(item); refreshMarks(); },
+        timeclear: function () { timeclearLumioItem(item); refreshMarks(); }
+      },
+      onClearAllMark: function () {
+        var list = items || [];
+        for (var i = 0; i < list.length; i++) unmarkLumioItem(list[i]);
+        refreshMarks();
+      },
+      onClearAllTime: function () {
+        var list = items || [];
+        for (var i = 0; i < list.length; i++) timeclearLumioItem(list[i]);
+        refreshMarks();
+      }
+    };
+
+    try {
+      if (window.lampac_online_context_menu && typeof window.lampac_online_context_menu.push === 'function') {
+        window.lampac_online_context_menu.push(menu, null, ctxParams);
+      }
+    } catch (e) {}
+
+    menu.push({ title: text('more', 'nova_skin_more_sep'), separator: true });
+
+    try {
+      if (Lampa.Account && typeof Lampa.Account.logged === 'function' && Lampa.Account.logged() &&
+          typeof Lampa.Account.subscribeToTranslation === 'function' && serial && ctxParams.element.translate_voice) {
+        menu.push({ title: text('lampac_voice_subscribe', 'nova_skin_voice_sub_action'), subscribe: true });
+      }
+    } catch (e) {}
+
+    if (serial && !item.folder && item.index > 0) {
+      menu.push({ title: label('nova_skin_mark_upto'), markupto: true });
+    }
+
+    menu.push({ title: text('lampac_clear_all_marks', 'nova_skin_clear_marks'), clearallmark: true });
+    menu.push({ title: text('lampac_clear_all_timecodes', 'nova_skin_clear_times'), timeclearall: true });
+
     try {
       Lampa.Select.show({
         title: text('title_action', 'nova_skin_action'),
         items: menu,
         onBack: restore,
-        onSelect: function (picked) {
+        onSelect: function (a) {
           try {
-            restore();
-            if (!picked) return;
-            if (picked.action === 'player_ext') {
-              launchLumioWithIntercept(item, picked.playerMode);
-            } else if (picked.action === 'player_lampa') {
-              launchLumioWithIntercept(item, 'inner');
-            } else if (picked.action === 'mark') {
-              setLumioItemMark(item, true, false);
-              refreshMarks();
-            } else if (picked.action === 'unmark' || picked.action === 'reset_time') {
-              setLumioItemMark(item, false, picked.action === 'reset_time');
-              refreshMarks();
-            } else if (picked.action === 'copy_url') {
-              launchLumioWithIntercept(item, 'copy_url');
-            } else if (picked.action === 'clear_marks' || picked.action === 'clear_times') {
-              var list = items || [];
-              for (var i = 0; i < list.length; i++) {
-                setLumioItemMark(list[i], false, picked.action === 'clear_times');
+            if (!a) return restore();
+            if (a.mark) ctxParams.element.mark();
+            if (a.unmark) ctxParams.element.unmark();
+            if (a.timeclear) ctxParams.element.timeclear();
+            if (a.markupto) {
+              var mList = items || [];
+              for (var mi = 0; mi <= item.index && mi < mList.length; mi++) {
+                if (mList[mi] && !mList[mi].folder && !mList[mi].soon) markLumioItem(mList[mi]);
               }
               refreshMarks();
+            }
+            if (a.clearallmark) ctxParams.onClearAllMark();
+            if (a.timeclearall) ctxParams.onClearAllTime();
+            try {
+              if (window.lampac_online_context_menu && typeof window.lampac_online_context_menu.onSelect === 'function') {
+                window.lampac_online_context_menu.onSelect(a, ctxParams);
+              }
+            } catch (err) {}
+
+            restore();
+
+            if (a.player) {
+              runLumioPlayerAs(item, a.player);
+            } else if (a.copylink) {
+              resolveLumioStreamUrl(item, function (extra) {
+                copyLinkWithQualityPicker(extra, activeCtrl);
+              });
+            } else if (a.subscribe) {
+              try {
+                Lampa.Account.subscribeToTranslation({
+                  card: movie,
+                  season: ctxParams.element.season,
+                  episode: ctxParams.element.translate_episode_end,
+                  voice: ctxParams.element.translate_voice
+                }, function () {
+                  try { if (Lampa.Noty) Lampa.Noty.show(text('lampac_voice_success', 'nova_skin_voice_sub_ok')); } catch (e) {}
+                }, function () {
+                  try { if (Lampa.Noty) Lampa.Noty.show(text('lampac_voice_error', 'nova_skin_voice_sub_err')); } catch (e) {}
+                });
+              } catch (e) {}
             }
           } catch (e) {}
         }
@@ -2728,6 +2950,88 @@
     registerCardWatcher(stop);
   }
 
+  function watchBadges(item, card) {
+    if (!item || item.folder || !item.origin || !item.origin.length || !card || !card.length) return;
+    if (!item.origin.hasClass('lumio-prestige')) return;
+    if (!window.MutationObserver || liteMode()) return;
+
+    var done = false;
+    var obs = null;
+    var stopTimer = null;
+
+    function stop() {
+      if (done) return;
+      done = true;
+      if (obs) {
+        try { obs.disconnect(); } catch (e) {}
+        obs = null;
+      }
+      if (stopTimer) {
+        clearTimeout(stopTimer);
+        stopTimer = null;
+      }
+    }
+
+    function replaceMetaSlot(prevVal, nextVal) {
+      if (!nextVal || nextVal === prevVal) return false;
+      var idx = prevVal ? item.meta.indexOf(prevVal) : -1;
+      if (idx !== -1) {
+        item.meta[idx] = nextVal;
+      } else if (item.meta.indexOf(nextVal) === -1) {
+        item.meta.push(nextVal);
+      }
+      return true;
+    }
+
+    function sync() {
+      if (done) return;
+      try {
+        var rawBadge = item.origin.find('.lumio-prestige__badge').text().trim();
+        var infoTxt = item.origin.find('.lumio-prestige__info').text().trim();
+        var audioTxt = item.origin.find('.lumio-prestige__audio').text().trim();
+
+        var nextQ = shortQuality(rawBadge) || shortQuality(infoTxt) || rawBadge || fallbackQuality(item.origin);
+        if (nextQ && nextQ !== item.quality) {
+          item.quality = nextQ;
+          var badgeText = shortQuality(nextQ);
+          if (badgeText) {
+            var side = card.find('.nova-card__side');
+            var qEl = side.find('.nova-card__quality');
+            if (!qEl.length && side.length) {
+              qEl = $('<div class="nova-card__quality nova-badge"></div>');
+              side.prepend(qEl);
+            }
+            if (qEl.length) qEl.addClass('nova-badge').text(badgeText);
+          }
+        }
+
+        var metaChanged = false;
+        if (infoTxt && replaceMetaSlot(item._infoMeta, infoTxt)) {
+          item._infoMeta = infoTxt;
+          metaChanged = true;
+        }
+        if (audioTxt && replaceMetaSlot(item._audioMeta, audioTxt)) {
+          item._audioMeta = audioTxt;
+          metaChanged = true;
+        }
+        if (metaChanged) {
+          var head = item.title || (movie && (movie.title || movie.name)) || '';
+          var trimmed = metaTrim(item.meta, head);
+          card.find('.nova-card__meta').html(trimmed.map(function (part) {
+            return '<span>' + esc(part) + '</span>';
+          }).join('<span class="nova-dot">\u25cf</span>'));
+        }
+      } catch (e) {}
+    }
+
+    try {
+      obs = new MutationObserver(sync);
+      obs.observe(item.origin[0], { childList: true, subtree: true, characterData: true });
+      stopTimer = setTimeout(stop, 12000);
+      registerCardWatcher(stop);
+    } catch (e) {}
+  }
+
   function metaFlat(value) {
     return String(value == null ? '' : value)
       .replace(/\s+/g, ' ')
@@ -2835,7 +3139,16 @@
           try { e.preventDefault(); } catch (err) {}
           longPress(item);
         });
+        card.on('hover:focus', function () {
+          try {
+            if (Lampa.Helper && typeof Lampa.Helper.show === 'function') {
+              var hint = tr('helper_online_file');
+              if (hint) Lampa.Helper.show('online_file', hint, card);
+            }
+          } catch (e) {}
+        });
       }
+      watchBadges(item, card);
     }
 
     item.card = card;
@@ -3231,7 +3544,7 @@
     if (!id || !season) return done(0);
 
     var key = id + ':' + season;
-    var box = cached('nova_skin_season_cache', 300, {});
+    var box = cached('nova_lumio_season_cache', 300, {});
     if (typeof box[key] === 'number') return done(box[key]);
 
     var api = null;
@@ -3239,10 +3552,10 @@
     if (!api || typeof api.get !== 'function') return done(0);
 
     var keep = function (count) {
-      var now = cached('nova_skin_season_cache', 300, {});
+      var now = cached('nova_lumio_season_cache', 300, {});
       if (now && typeof now === 'object') {
         now[key] = count || 0;
-        save('nova_skin_season_cache', now);
+        save('nova_lumio_season_cache', now);
       }
       done(count || 0);
     };
@@ -3896,7 +4209,44 @@
         groups.voice.subtitle || '', {});
     }
 
-    if (!nav && items.length > JUMP_FROM) {
+    if (serial && !nav && unwatchedChipEnabled() && items.length > 1) {
+      var unwatchedCount = 0;
+      var watchedCount = 0;
+      for (var ui_i = 0; ui_i < items.length; ui_i++) {
+        if (items[ui_i].soon || items[ui_i].folder) continue;
+        if (isSeen(items[ui_i])) watchedCount++;
+        else unwatchedCount++;
+      }
+      if (watchedCount > 0 && unwatchedCount > 0) {
+        addChip('unwatched', '', label('nova_skin_unwatched_chip') + ' (' + unwatchedCount + ')', {
+          active: ui_unwatched_only,
+          action: function () {
+            ui_unwatched_only = !ui_unwatched_only;
+            ui_page = -1;
+            signature = '';
+            draw();
+          }
+        });
+      } else if (ui_unwatched_only) {
+        ui_unwatched_only = false;
+      }
+    }
+
+    if (serial && !nav && reverseChipEnabled() && items.length >= 4) {
+      addChip('reverse', '', (ui_reverse_order ? '\u2193 ' : '\u2191 ') + label('nova_skin_reverse_chip'), {
+        active: ui_reverse_order,
+        action: function () {
+          ui_reverse_order = !ui_reverse_order;
+          ui_page = -1;
+          signature = '';
+          draw();
+        }
+      });
+    } else if (ui_reverse_order) {
+      ui_reverse_order = false;
+    }
+
+    if (!nav && !ui_unwatched_only && items.length > JUMP_FROM) {
       var now = pageAt(pages(items.length), ui_page > 0 ? ui_page : 0);
       addChip('jump', serial
         ? text('nova_jump', 'nova_skin_jump')
@@ -4284,7 +4634,7 @@
       try { inlineDisplay = this.style ? this.style.display : ''; } catch (e) {}
       return inlineDisplay !== 'none';
     }).length > 0;
-    var empty = $(host).find('.lumio-empty').not('.nova-lumio-root .lumio-empty').first();
+    var empty = $(host).find('.lumio-empty,.nexus-loader').not('.nova-lumio-root .lumio-empty,.nova-lumio-root .nexus-loader').first();
     if (!empty.length) return null;
     if (hasCards) {
       empty.addClass('nova-hidden');
@@ -4685,10 +5035,24 @@
       end = page.end;
     } else ui_page = 0;
 
+    var filterUnwatched = !!(serial && !nav && ui_unwatched_only && unwatchedChipEnabled());
+    if (filterUnwatched) {
+      var hasAnyUnwatched = list.some(function (it) { return !it.soon && !it.folder && !isSeen(it); });
+      if (!hasAnyUnwatched) {
+        ui_unwatched_only = false;
+        filterUnwatched = false;
+      }
+    }
+
     stopCardWatchers();
     ui.list.empty();
-    list.forEach(function (item) {
-      if (paged && (item.index < start || item.index > end)) {
+    var displayList = (serial && !nav && ui_reverse_order && reverseChipEnabled()) ? list.slice().reverse() : list;
+    displayList.forEach(function (item, pos) {
+      if (filterUnwatched && !item.folder && isSeen(item)) {
+        item.card = null;
+        return;
+      }
+      if (!filterUnwatched && paged && (pos < start || pos > end)) {
         item.card = null;
         return;
       }
@@ -4806,6 +5170,9 @@
     clearTimeout(timer);
     clearTimeout(switch_guard_timer);
     lockStopWatch();
+    ui_unwatched_only = false;
+    ui_reverse_order = false;
+    if (typeof cancelStreamResolve === 'function') { try { cancelStreamResolve(); } catch (e) {} }
     loadingStop();
     forget();
   }
@@ -4818,7 +5185,8 @@
 
     var percent = 0;
     if (item.hash) {
-      try { percent = Lampa.Timeline.view(item.hash).percent || 0; } catch (e) { percent = 0; }
+      var tl = viewLumioTimeline(item, item.hash);
+      percent = (tl && tl.percent) || 0;
     }
     if (!percent && item.origin) {
       var progBar = item.origin.find('.lumio-prestige__progress i').first();
@@ -4835,11 +5203,11 @@
       item.line = synthTimeLine(percent);
     }
     item.percent = percent;
-    if (item.origin && item.origin.find('.online-prestige__viewed,.nexus-progress--done').length) {
-      item.viewed = true;
-    } else if (percent >= SEEN_PERCENT) {
-      item.viewed = true;
-    }
+    var bhash = item.beholdHash || resolveLumioBeholdHash(item);
+    var vCache = cached('online_view', 5000, []);
+    var inViewed = !!(bhash && Array.isArray(vCache) && vCache.indexOf(bhash) !== -1);
+    var hasDoneDom = !!(item.origin && item.origin.find('.online-prestige__viewed,.nexus-progress--done').length);
+    item.viewed = inViewed || hasDoneDom || percent >= SEEN_PERCENT;
 
     var card = item.card;
     if (!card || !card.length) return;
@@ -4874,8 +5242,15 @@
       syncItemMark(item, grid);
     });
 
+    if (serial && ui_unwatched_only && unwatchedChipEnabled()) {
+      signature = '';
+      try { draw(); } catch (e) {}
+      return;
+    }
+
     var keep = last;
     try { buildHero(); } catch (e) {}
+    try { buildRows(); } catch (e) {}
     if (keep && $.contains(document.body, keep) && shown(keep)) {
       last = keep;
       try {
@@ -4992,6 +5367,9 @@
     save(LOGO_TONE_KEY, {});
     save(LOGO_CACHE_KEY, {});
     save(KNOWN_KEY, []);
+    save('nova_lumio_source_quality', {});
+    save('nova_lumio_probe', {});
+    save('nova_lumio_season_cache', {});
     try {
       if (Lampa.Noty && typeof Lampa.Noty.show === 'function') {
         Lampa.Noty.show(label('nova_lumio_cache_cleared'));
@@ -5211,6 +5589,34 @@
           description: label('nova_skin_set_lite_descr')
         },
         onChange: function () { applyLiteMode(); }
+      });
+
+      Lampa.SettingsApi.addParam({
+        component: 'nova_skin_lumio',
+        param: { name: 'nova_lumio_unwatched_chip', type: 'trigger', default: true },
+        field: {
+          name: label('nova_skin_set_unwatched'),
+          description: label('nova_skin_set_unwatched_descr')
+        },
+        onChange: function () {
+          if (!unwatchedChipEnabled()) ui_unwatched_only = false;
+          signature = '';
+          draw();
+        }
+      });
+
+      Lampa.SettingsApi.addParam({
+        component: 'nova_skin_lumio',
+        param: { name: 'nova_lumio_reverse_chip', type: 'trigger', default: true },
+        field: {
+          name: label('nova_skin_set_reverse'),
+          description: label('nova_skin_set_reverse_descr')
+        },
+        onChange: function () {
+          if (!reverseChipEnabled()) ui_reverse_order = false;
+          signature = '';
+          draw();
+        }
       });
 
       Lampa.SettingsApi.addParam({
