@@ -277,6 +277,14 @@
     nova_skin_toggle_view_list: { ru: 'Вид: Список', uk: 'Вигляд: Список', en: 'View: List' },
     nova_skin_copy_title: { ru: 'Копировать название', uk: 'Копіювати назву', en: 'Copy title' },
     nova_skin_copied: { ru: 'Скопировано', uk: 'Скопійовано', en: 'Copied' },
+    nova_skin_video_sep: { ru: 'Видео', uk: 'Відео', en: 'Video' },
+    nova_skin_more_sep: { ru: 'Еще', uk: 'Ще', en: 'More' },
+    nova_skin_mark: { ru: 'Пометить', uk: 'Позначити', en: 'Mark watched' },
+    nova_skin_unmark: { ru: 'Снять отметку', uk: 'Зняти позначку', en: 'Unmark' },
+    nova_skin_reset_time: { ru: 'Сбросить тайм-код', uk: 'Скинути тайм-код', en: 'Reset timecode' },
+    nova_skin_copy_link: { ru: 'Копировать ссылку на видео', uk: 'Копіювати посилання на відео', en: 'Copy video link' },
+    nova_skin_clear_marks: { ru: 'Очистить все метки', uk: 'Очистити всі мітки', en: 'Clear all marks' },
+    nova_skin_clear_times: { ru: 'Очистить все тайм-коды', uk: 'Очистити всі тайм-коди', en: 'Clear all timecodes' },
     nova_skin_set_lite: { ru: 'Режим производительности', uk: 'Режим продуктивності', en: 'Performance mode' },
     nova_skin_set_lite_descr: { ru: 'Лёгкий режим убирает тени, анимации и тяжёлый рендер на Smart TV', uk: 'Легкий режим прибирає тіні, анімації та важкий рендер на Smart TV', en: 'Lite mode disables shadows, animations and heavy effects on Smart TV' },
     nova_skin_lite_auto: { ru: 'Авто (по настройке Lampa)', uk: 'Авто (за налаштуванням Lampa)', en: 'Auto (follows Lampa)' },
@@ -2276,19 +2284,40 @@
     try { item.origin.trigger('hover:enter'); } catch (e) {}
   }
 
-  function toggleLumioViewed(item) {
-    if (!item) return;
-    var nextViewed = !isSeen(item);
-    item.viewed = nextViewed;
-    item.percent = nextViewed ? 100 : 0;
+  function resolveLumioHash(item) {
+    if (!item) return '';
+    if (item.hash) return item.hash;
+    try {
+      if (!Lampa.Utils || typeof Lampa.Utils.hash !== 'function' || !movie) return '';
+      var baseName = movie.original_title || movie.original_name || movie.title || movie.name || movie.id || '';
+      if (!baseName) return '';
+      if (serial) {
+        var seasonNum = digits(seasonTitle()) || 1;
+        var epNum = item.num || 1;
+        return Lampa.Utils.hash([seasonNum, seasonNum > 10 ? ':' : '', epNum, baseName].join(''));
+      }
+      return Lampa.Utils.hash(baseName);
+    } catch (e) {
+      return '';
+    }
+  }
 
-    if (item.hash) {
+  function setLumioItemMark(item, markViewed, resetTimeOnly) {
+    if (!item) return;
+    var hash = resolveLumioHash(item);
+    if (hash) item.hash = hash;
+
+    var nextPercent = markViewed ? 100 : 0;
+    item.viewed = !!markViewed;
+    item.percent = nextPercent;
+
+    if (hash && Lampa.Timeline && typeof Lampa.Timeline.update === 'function') {
       try {
-        var cur = Lampa.Timeline.view(item.hash) || {};
+        var cur = (typeof Lampa.Timeline.view === 'function' ? Lampa.Timeline.view(hash) : null) || {};
         Lampa.Timeline.update({
-          hash: item.hash,
-          percent: nextViewed ? 100 : 0,
-          time: nextViewed ? (cur.duration || cur.time || 0) : 0,
+          hash: hash,
+          percent: nextPercent,
+          time: markViewed ? (cur.duration || cur.time || 0) : 0,
           duration: cur.duration || 0
         });
       } catch (e) {}
@@ -2298,7 +2327,7 @@
       try {
         var prog = item.origin.find('.lumio-prestige__progress').first();
         var bar = prog.find('i').first();
-        if (nextViewed) {
+        if (markViewed) {
           prog.addClass('nexus-progress--visible nexus-progress--done');
           if (bar.length) bar.attr('style', 'width:100%');
         } else {
@@ -2308,74 +2337,155 @@
       } catch (e) {}
     }
 
-    item.line = nextViewed ? synthTimeLine(100) : $('<div class="time-line"><div style="width:0%"></div></div>');
-    refreshMarks();
+    item.line = markViewed ? synthTimeLine(100) : $('<div class="time-line"><div style="width:0%"></div></div>');
+  }
+
+  function launchLumioWithIntercept(item, mode) {
+    if (!item || !item.origin || !item.origin.length) return;
+    if (!window.Lampa || !Lampa.Player || typeof Lampa.Player.play !== 'function') {
+      if (mode !== 'copy_url') play(item);
+      return;
+    }
+
+    var origPlay = Lampa.Player.play;
+    var origPlaylist = Lampa.Player.playlist;
+    var done = false;
+    var timerId = null;
+
+    function restorePlayer() {
+      if (done) return;
+      done = true;
+      clearTimeout(timerId);
+      if (Lampa.Player.play === interceptPlay) Lampa.Player.play = origPlay;
+      if (origPlaylist && Lampa.Player.playlist === interceptPlaylist) Lampa.Player.playlist = origPlaylist;
+    }
+
+    function interceptPlaylist() {
+      if (mode === 'copy_url') return;
+      return origPlaylist.apply(Lampa.Player, arguments);
+    }
+
+    function interceptPlay(playData) {
+      restorePlayer();
+      if (mode === 'copy_url') {
+        var link = playData && playData.url ? String(playData.url) : '';
+        if (link && Lampa.Utils && typeof Lampa.Utils.copyTextToClipboard === 'function') {
+          try {
+            Lampa.Utils.copyTextToClipboard(link, function () {
+              if (Lampa.Noty) Lampa.Noty.show(text('copy_secuses', 'nova_skin_copied'));
+            });
+          } catch (e) {}
+        } else if (Lampa.Noty) {
+          Lampa.Noty.show(text('copy_error', 'nova_skin_unknown'));
+        }
+        return;
+      }
+
+      if (mode === 'android' || mode === 'inner' || mode === 'webos' || mode === 'tizen' || mode === 'ios' || mode === 'nw') {
+        var prevPlayer = null;
+        var hasStorage = Lampa.Storage && typeof Lampa.Storage.field === 'function';
+        if (hasStorage) {
+          try { prevPlayer = Lampa.Storage.get('player', ''); } catch (e) {}
+          try { Lampa.Storage.set('player', mode, true); } catch (e) {
+            try { Lampa.Storage.set('player', mode); } catch (err) {}
+          }
+        }
+        var res;
+        try {
+          res = origPlay.apply(Lampa.Player, arguments);
+        } finally {
+          if (hasStorage) {
+            setTimeout(function () {
+              try {
+                if (prevPlayer) Lampa.Storage.set('player', prevPlayer, true);
+              } catch (e) {}
+            }, 400);
+          }
+        }
+        return res;
+      }
+
+      return origPlay.apply(Lampa.Player, arguments);
+    }
+
+    Lampa.Player.play = interceptPlay;
+    if (mode === 'copy_url' && typeof origPlaylist === 'function') {
+      Lampa.Player.playlist = interceptPlaylist;
+    }
+    timerId = setTimeout(restorePlayer, 10000);
+    play(item);
+  }
+
+  function detectExternalPlayerOption() {
+    try {
+      if (Lampa.Platform && typeof Lampa.Platform.is === 'function') {
+        if (Lampa.Platform.is('android')) return { title: 'Запустить плеер - Android', mode: 'android' };
+        if (Lampa.Platform.is('webos')) return { title: 'Запустить плеер - WebOS', mode: 'webos' };
+        if (Lampa.Platform.is('tizen')) return { title: 'Запустить плеер - Tizen', mode: 'tizen' };
+        if (Lampa.Platform.is('apple_tv') || Lampa.Platform.is('ios')) return { title: 'Запустить плеер - Apple', mode: 'ios' };
+        if (Lampa.Platform.is('nw') || Lampa.Platform.is('electron')) return { title: 'Запустить плеер - Системный', mode: 'nw' };
+      }
+    } catch (e) {}
+    return null;
   }
 
   function openLumioCardMenu(item) {
     if (!item) return;
-    var active;
-    try { active = Lampa.Controller.enabled().name; } catch (e) { active = 'content'; }
+    var activeCtrl;
+    try { activeCtrl = Lampa.Controller.enabled().name; } catch (e) { activeCtrl = 'content'; }
 
     var menu = [];
-    var started = item.percent > 0 && item.percent < SEEN_PERCENT;
-    var seen = isSeen(item);
-
+    var extPlayer = detectExternalPlayerOption();
+    if (extPlayer) {
+      menu.push({
+        title: extPlayer.title,
+        action: 'player_ext',
+        playerMode: extPlayer.mode
+      });
+    }
     menu.push({
-      title: started ? text('nova_continue', 'nova_skin_continue') : text('nova_watch', 'nova_skin_watch'),
-      action: 'play'
-    });
-
-    if (started) {
-      menu.push({
-        title: text('nova_from_start', 'nova_skin_from_start'),
-        action: 'restart'
-      });
-    }
-
-    var next = serial ? nextItem(item) : null;
-    if (next && next !== item) {
-      menu.push({
-        title: text('nova_next_episode', 'nova_skin_next_episode') + episodeSuffix(next),
-        action: 'next',
-        target: next
-      });
-    }
-
-    if (!item.folder) {
-      menu.push({
-        title: seen ? label('nova_skin_mark_unviewed') : label('nova_skin_mark_viewed'),
-        action: 'toggle_viewed'
-      });
-    }
-
-    if ((groups.sort || []).length > 1) {
-      menu.push({
-        title: label('nova_skin_switch_source'),
-        action: 'source'
-      });
-    }
-
-    var serialBtn = root ? root.find('.explorer__files-head .filter--serial.selector').first() : null;
-    if (serialBtn && serialBtn.length && !serialBtn.hasClass('hide') && !serialBtn.closest('.nexus-controls-hidden').length) {
-      menu.push({
-        title: label('nova_skin_open_filters'),
-        action: 'filters'
-      });
-    }
-
-    menu.push({
-      title: viewMode() === 'grid' ? label('nova_skin_toggle_view_list') : label('nova_skin_toggle_view_grid'),
-      action: 'toggle_view'
+      title: 'Запустить плеер - Lampa',
+      action: 'player_lampa'
     });
 
     menu.push({
-      title: label('nova_skin_copy_title'),
-      action: 'copy'
+      title: text('player_video', 'nova_skin_video_sep'),
+      separator: true
+    });
+
+    menu.push({
+      title: text('time_mark', 'nova_skin_mark'),
+      action: 'mark'
+    });
+    menu.push({
+      title: text('time_unmark', 'nova_skin_unmark'),
+      action: 'unmark'
+    });
+    menu.push({
+      title: text('time_reset', 'nova_skin_reset_time'),
+      action: 'reset_time'
+    });
+    menu.push({
+      title: text('copy_link', 'nova_skin_copy_link'),
+      action: 'copy_url'
+    });
+
+    menu.push({
+      title: text('more', 'nova_skin_more_sep'),
+      separator: true
+    });
+
+    menu.push({
+      title: text('time_clear_marks', 'nova_skin_clear_marks'),
+      action: 'clear_marks'
+    });
+    menu.push({
+      title: text('time_clear_all', 'nova_skin_clear_times'),
+      action: 'clear_times'
     });
 
     var restore = function () {
-      try { Lampa.Controller.toggle(active || 'content'); } catch (e) {}
+      try { Lampa.Controller.toggle(activeCtrl || 'content'); } catch (e) {}
       if (item.card && item.card.length) {
         try { focusNode(item.card, true); } catch (e) {}
       }
@@ -2383,41 +2493,30 @@
 
     try {
       Lampa.Select.show({
-        title: item.title || text('title_action', 'nova_skin_action'),
+        title: text('title_action', 'nova_skin_action'),
         items: menu,
         onBack: restore,
         onSelect: function (picked) {
           restore();
           if (!picked) return;
-          if (picked.action === 'play') {
-            play(item);
-          } else if (picked.action === 'restart') {
-            if (item.hash) {
-              try { Lampa.Timeline.update({ hash: item.hash, percent: 0, time: 0, duration: 0 }); } catch (e) {}
+          if (picked.action === 'player_ext') {
+            launchLumioWithIntercept(item, picked.playerMode);
+          } else if (picked.action === 'player_lampa') {
+            launchLumioWithIntercept(item, 'inner');
+          } else if (picked.action === 'mark') {
+            setLumioItemMark(item, true, false);
+            refreshMarks();
+          } else if (picked.action === 'unmark' || picked.action === 'reset_time') {
+            setLumioItemMark(item, false, picked.action === 'reset_time');
+            refreshMarks();
+          } else if (picked.action === 'copy_url') {
+            launchLumioWithIntercept(item, 'copy_url');
+          } else if (picked.action === 'clear_marks' || picked.action === 'clear_times') {
+            var list = items || [];
+            for (var i = 0; i < list.length; i++) {
+              setLumioItemMark(list[i], false, picked.action === 'clear_times');
             }
-            item.percent = 0;
-            play(item);
-          } else if (picked.action === 'next' && picked.target) {
-            play(picked.target);
-          } else if (picked.action === 'toggle_viewed') {
-            toggleLumioViewed(item);
-          } else if (picked.action === 'source') {
-            uiToggle('source');
-          } else if (picked.action === 'filters' && serialBtn && serialBtn.length) {
-            try { serialBtn.trigger('hover:enter'); } catch (e) {}
-          } else if (picked.action === 'toggle_view') {
-            save('nova_lumio_view', viewMode() === 'grid' ? 'list' : 'grid');
-            redraw();
-          } else if (picked.action === 'copy') {
-            var copyText = item.title || (movie && (movie.title || movie.name)) || '';
-            if (item.meta && item.meta.length) copyText += ' (' + item.meta.join(', ') + ')';
-            try {
-              if (Lampa.Utils && typeof Lampa.Utils.copyTextToClipboard === 'function') {
-                Lampa.Utils.copyTextToClipboard(copyText, function () {
-                  if (Lampa.Noty) Lampa.Noty.show(label('nova_skin_copied'));
-                });
-              }
-            } catch (e) {}
+            refreshMarks();
           }
         }
       });
