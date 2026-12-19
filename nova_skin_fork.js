@@ -1291,17 +1291,23 @@
       last = e.target;
       scrollTo(e.target, chipSeat(e.target));
       if (lockActive() && key !== ui_lock) {
-        var stolen = false;
-        if (!focusing && !pressNow() && ui_open) {
-          try { stolen = $(e.target).closest('.nova-toolbar').length > 0; } catch (e2) { stolen = false; }
+        var inDrop = false;
+        try { inDrop = $(e.target).closest('.nova-drop').length > 0; } catch (e0) { inDrop = false; }
+        if (inDrop) {
+          lockRelease();
+        } else {
+          var stolen = false;
+          if (!focusing && !pressNow() && ui_open) {
+            try { stolen = $(e.target).closest('.nova-toolbar').length > 0; } catch (e2) { stolen = false; }
+          }
+          if ((heroKey(key) && !pressNow()) || stolen) {
+            if (focusing) return;
+            var back = seek(ui_lock);
+            if (back && back.length && back[0] !== e.target) return focusNode(back);
+            return;
+          }
+          lockRelease();
         }
-        if ((heroKey(key) && !pressNow()) || stolen) {
-          if (focusing) return;
-          var back = seek(ui_lock);
-          if (back && back.length && back[0] !== e.target) return focusNode(back);
-          return;
-        }
-        lockRelease();
       }
       ui_focus = key;
     }).on('hover:hover', function (e) {
@@ -1483,20 +1489,23 @@
     var list = groups.sort || [];
     var pool = [];
 
+    var fallbackPool = [];
     for (var i = 0; i < list.length; i++) {
       var item = list[i];
       var key = item.source || item.title;
       if (!key || item.selected) continue;
       if (hop.tried[key]) continue;
       var rank = sourceRank(item);
-      if (rank >= 3) continue;
-      pool.push({
+      var entry = {
         item: item,
         rank: rank,
         quality: QUALITY_RANK[knownQuality(key) || splitSourceName(item.title).badge] || 0,
         seat: i
-      });
+      };
+      if (rank < 3) pool.push(entry);
+      else if (item.ghost && sourceState(key) !== 'empty') fallbackPool.push(entry);
     }
+    if (!pool.length && fallbackPool.length) pool = fallbackPool;
 
     pool.sort(function (a, b) {
       return (a.rank - b.rank) || (b.quality - a.quality) || (a.seat - b.seat);
@@ -1825,13 +1834,8 @@
     real_replace = real;
 
     Lampa.Activity.replace = function (params) {
-      if (swallow) return;
       var empty_call = !params || !Object.keys(params).length;
-      if (inplace && empty_call) {
-        inplaceStop();
-        var comp = componentNow();
-        if (reloadable(comp) && reloadInPlace(comp)) return;
-      }
+      if (swallow && empty_call) return;
       return real.apply(Lampa.Activity, arguments);
     };
 
@@ -1855,17 +1859,8 @@
     var real = comp.changeBalanser;
 
     comp.changeBalanser = function () {
-      if (!inplace || !reloadable(comp)) return real.apply(comp, arguments);
-
       inplaceStop();
-      swallow = true;
-      try {
-        real.apply(comp, arguments);
-      } catch (e) {}
-      swallow = false;
-
-      if (reloadInPlace(comp)) return;
-      if (typeof real_replace === 'function') real_replace.call(Lampa.Activity, {});
+      return real.apply(comp, arguments);
     };
   }
 
@@ -3236,6 +3231,18 @@
     }
 
     var prev_key = currentSourceKey();
+    var sort_list = (host_filter.nova_sets && host_filter.nova_sets.sort) || groups.sort || [];
+    var prev_selected = null;
+    for (var si = 0; si < sort_list.length; si++) {
+      if (sort_list[si] && sort_list[si].selected) prev_selected = sort_list[si];
+      if (sort_list[si]) sort_list[si].selected = (sort_list[si] === item);
+    }
+    try {
+      if (typeof host_filter.chosen === 'function' && item.title) {
+        host_filter.chosen('sort', [item.title]);
+      }
+    } catch (e) {}
+
     ui_open = '';
     signature = '';
     note_sig = '';
@@ -3245,7 +3252,6 @@
     refreshCollection();
     focusChip('source');
     switchStart('source');
-    inplaceStart();
     hopReset();
     probeStop();
     hop.tried[item.source || item.title] = true;
@@ -3259,13 +3265,23 @@
     switch_guard_timer = setTimeout(function () {
       if (!inSkin() || !ui.list || !ui.list.find('.nova-skeleton').length) return;
       if (nativeState()) return;
-      if (currentSourceKey() === prev_key && collect().length) {
+      if (collect().length) {
+        if (prev_selected && currentSourceKey() === (item.source || item.title)) {
+          for (var rj = 0; rj < sort_list.length; rj++) {
+            if (sort_list[rj]) sort_list[rj].selected = (sort_list[rj] === prev_selected);
+          }
+          try {
+            if (typeof host_filter.chosen === 'function' && prev_selected.title) {
+              host_filter.chosen('sort', [prev_selected.title]);
+            }
+          } catch (e) {}
+        }
         switchDone();
         inplaceStop();
         signature = '';
         draw();
       }
-    }, 1500);
+    }, 1800);
   }
 
   function chooseOption(group, index) {
@@ -5159,6 +5175,7 @@
       clearNovaCache: clearNovaCache,
       nativeState: nativeState,
       readExtras: readExtras,
+      chooseSource: chooseSource,
       start: start
     };
   }
