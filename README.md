@@ -6,8 +6,8 @@
 |---|---|
 | `cardify-free.js` | Cardify: оформление карточки фильма/сериала |
 | `nova_skin_fork.js` | Nova skin (Lumio): скин интерфейса, логотипы, «seen»-метки |
-| `skip-intro.js` | Пропуск вступительных заставок (v5.2) |
-| `trailers-free.js` | Трейлеры через KinoCheck API (v6.0.0) |
+| `skip-intro.js` | Пропуск вступительных заставок (v5.3) |
+| `trailers-free.js` | Трейлеры через TMDB + KinoCheck API (v6.1.0) |
 
 ## Установка
 В Lampa: Настройки → Расширения → добавить плагин по URL raw-файла, например  

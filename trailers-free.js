@@ -1,7 +1,9 @@
 (function () {
     'use strict';
 
-    var PLUGIN_VERSION = '6.0.0';
+    if (typeof module === 'undefined' && window.plugin_trailers_free_ready) return;
+
+    var PLUGIN_VERSION = '6.1.0';
     var KINOCHECK_BASE = 'https://api.kinocheck.com';
     var KINOCHECK_API = KINOCHECK_BASE + '/trailers';
     var VIDEO_CACHE_LIMIT = 120;
@@ -21,12 +23,16 @@
     var reaction_cache_keys = [];
     var inflight_videos = {};
     var shelf_cache = {};
+    var watched_cache_list = null;
+    var watched_cache_map = null;
     var prefetch_timer = null;
     var prefetch_net = null;
     var prefetch_key = null;
     var activePlayback = null;
     var endScreenNode = null;
     var endScreenTimer = null;
+    var endScreenOpenTimer = null;
+    var endScreenNet = null;
 
     var REGION_MAP = {
         uk: 'UA',
@@ -504,8 +510,18 @@
         });
     }
 
+    function lruTouch(keys, key) {
+        var idx = keys.indexOf(key);
+        if (idx !== -1 && idx !== keys.length - 1) {
+            keys.splice(idx, 1);
+            keys.push(key);
+        }
+    }
+
     function lruSet(map, keys, limit, key, value) {
-        if (!Object.prototype.hasOwnProperty.call(map, key)) {
+        if (Object.prototype.hasOwnProperty.call(map, key)) {
+            lruTouch(keys, key);
+        } else {
             keys.push(key);
             if (keys.length > limit) {
                 var oldest = keys.shift();
@@ -513,6 +529,21 @@
             }
         }
         map[key] = value;
+    }
+
+    function invalidateWatchedCache() {
+        watched_cache_list = null;
+        watched_cache_map = null;
+    }
+
+    function ensureWatchedCache() {
+        if (watched_cache_list !== null && watched_cache_map !== null) return;
+        var arr = storageGet('ft_watched_ids', []);
+        watched_cache_list = Object.prototype.toString.call(arr) === '[object Array]' ? arr.slice(0) : [];
+        watched_cache_map = {};
+        for (var i = 0; i < watched_cache_list.length; i++) {
+            watched_cache_map[String(watched_cache_list[i])] = true;
+        }
     }
 
     function getCacheStats() {
@@ -524,9 +555,22 @@
     }
 
     function clearAllCaches(clearWatched) {
-        for (var k in inflight_videos) {
-            if (Object.prototype.hasOwnProperty.call(inflight_videos, k) && inflight_videos[k].timer) {
-                clearTimeout(inflight_videos[k].timer);
+        var pending = inflight_videos;
+        inflight_videos = {};
+        for (var k in pending) {
+            if (Object.prototype.hasOwnProperty.call(pending, k)) {
+                var entry = pending[k];
+                if (entry.timer) clearTimeout(entry.timer);
+                if (entry.req && entry.req.clear) {
+                    try { entry.req.clear(); } catch (e) {}
+                }
+                if (entry.waiters) {
+                    for (var w = 0; w < entry.waiters.length; w++) {
+                        if (entry.waiters[w].err) {
+                            try { entry.waiters[w].err(); } catch (e) {}
+                        }
+                    }
+                }
             }
         }
         video_cache = {};
@@ -535,14 +579,17 @@
         title_cache_keys = [];
         reaction_cache = {};
         reaction_cache_keys = [];
-        inflight_videos = {};
         shelf_cache = {};
-        if (clearWatched) storageSet('ft_watched_ids', []);
+        prefetch_key = null;
+        if (clearWatched) {
+            storageSet('ft_watched_ids', []);
+            invalidateWatchedCache();
+        }
     }
 
     function getWatchedList() {
-        var arr = storageGet('ft_watched_ids', []);
-        return Object.prototype.toString.call(arr) === '[object Array]' ? arr : [];
+        ensureWatchedCache();
+        return watched_cache_list;
     }
 
     function getCardUid(card) {
@@ -564,35 +611,40 @@
 
     function isWatched(cardOrId) {
         if (!cardOrId) return false;
-        var list = getWatchedList();
+        ensureWatchedCache();
         if (typeof cardOrId === 'object') {
             var uid = getCardUid(cardOrId);
-            if (uid && list.indexOf(uid) !== -1) return true;
-            if (!cardOrId.is_kinocheck && cardOrId.id && list.indexOf(String(cardOrId.id)) !== -1) return true;
+            if (uid && watched_cache_map[uid]) return true;
+            if (!cardOrId.is_kinocheck && cardOrId.id && watched_cache_map[String(cardOrId.id)]) return true;
             if (cardOrId.is_kinocheck && cardOrId.tmdb_id) {
                 var tmdbUid = (cardOrId.media_type === 'tv' ? 'tv:' : 'movie:') + cardOrId.tmdb_id;
-                if (list.indexOf(tmdbUid) !== -1) return true;
+                if (watched_cache_map[tmdbUid]) return true;
             }
             return false;
         }
-        return list.indexOf(String(cardOrId)) !== -1;
+        return Boolean(watched_cache_map[String(cardOrId)]);
     }
 
     function markWatched(cardOrId) {
         if (!cardOrId) return;
         var sid = typeof cardOrId === 'object' ? getCardUid(cardOrId) : String(cardOrId);
         if (!sid) return;
-        var list = getWatchedList().slice(0);
+        ensureWatchedCache();
+        var list = watched_cache_list.slice(0);
         var idx = list.indexOf(sid);
         if (idx !== -1) list.splice(idx, 1);
         list.push(sid);
         if (list.length > WATCHED_LIMIT) list = list.slice(list.length - WATCHED_LIMIT);
+        watched_cache_list = list;
+        watched_cache_map = {};
+        for (var i = 0; i < list.length; i++) watched_cache_map[String(list[i])] = true;
         storageSet('ft_watched_ids', list);
     }
 
     function unmarkWatched(cardOrId) {
         if (!cardOrId) return;
-        var list = getWatchedList().slice(0);
+        ensureWatchedCache();
+        var list = watched_cache_list.slice(0);
         var targets = [];
         if (typeof cardOrId === 'object') {
             var uid = getCardUid(cardOrId);
@@ -612,7 +664,12 @@
                 changed = true;
             }
         }
-        if (changed) storageSet('ft_watched_ids', list);
+        if (changed) {
+            watched_cache_list = list;
+            watched_cache_map = {};
+            for (var j = 0; j < list.length; j++) watched_cache_map[String(list[j])] = true;
+            storageSet('ft_watched_ids', list);
+        }
     }
 
     function processShelves(shelves) {
@@ -847,7 +904,11 @@
     function getCachedVideos(card) {
         if (!card || !card.id) return null;
         var key = getVideoCacheKey(card);
-        return Object.prototype.hasOwnProperty.call(video_cache, key) ? video_cache[key] : null;
+        if (Object.prototype.hasOwnProperty.call(video_cache, key)) {
+            lruTouch(video_cache_keys, key);
+            return video_cache[key];
+        }
+        return null;
     }
 
     function abortVideoRequest(req) {
@@ -858,6 +919,13 @@
                 if (entry.timer) clearTimeout(entry.timer);
                 delete inflight_videos[k];
                 if (prefetch_key === k) prefetch_key = null;
+                if (entry.waiters) {
+                    for (var w = 0; w < entry.waiters.length; w++) {
+                        if (entry.waiters[w].err) {
+                            try { entry.waiters[w].err(); } catch (e) {}
+                        }
+                    }
+                }
             }
         }
         if (req.clear) req.clear();
@@ -871,6 +939,7 @@
         var cacheKey = getVideoCacheKey(card);
 
         if (Object.prototype.hasOwnProperty.call(video_cache, cacheKey)) {
+            lruTouch(video_cache_keys, cacheKey);
             oncomplite({ results: video_cache[cacheKey] });
             return;
         }
@@ -963,6 +1032,7 @@
         var tmdbType = card.media_type === 'tv' ? 'tv' : 'movie';
         var tKey = tmdbType + ':' + card.tmdb_id + ':' + lang;
         if (Object.prototype.hasOwnProperty.call(title_cache, tKey)) {
+            lruTouch(title_cache_keys, tKey);
             if (title_cache[tKey]) onResult(title_cache[tKey]);
             return;
         }
@@ -990,7 +1060,7 @@
         var t, p, o, i, v;
 
         function match(vItem, targetLang, targetType, targetOfficial) {
-            var vLang = vItem.iso_639_1 ? String(vItem.iso_639_1).toLowerCase() : '';
+            var vLang = vItem.iso_639_1 ? normalizeLangCode(String(vItem.iso_639_1)) : '';
             var vOfficial = Boolean(vItem.official);
             return vLang === targetLang && (!targetType || vItem.type === targetType) && vOfficial === targetOfficial;
         }
@@ -1229,7 +1299,7 @@
             id: id,
             youtube: true,
             url: 'https://www.youtube.com/watch?v=' + id,
-            icon: '<img class="size-youtube" src="https://img.youtube.com/vi/' + id + '/default.jpg" />',
+            icon: '<img class="size-youtube" src="https://img.youtube.com/vi/' + id + '/mqdefault.jpg" />',
             template: 'selectbox_icon'
         };
     }
@@ -1287,9 +1357,17 @@
     }
 
     function closeEndScreen(restorePrev) {
+        if (endScreenOpenTimer) {
+            clearTimeout(endScreenOpenTimer);
+            endScreenOpenTimer = null;
+        }
         if (endScreenTimer) {
             clearInterval(endScreenTimer);
             endScreenTimer = null;
+        }
+        if (endScreenNet) {
+            try { endScreenNet.clear(); } catch (e) {}
+            endScreenNet = null;
         }
         var prevCtrl = endScreenNode && endScreenNode._prevController ? endScreenNode._prevController : 'content';
         if (endScreenNode) {
@@ -1363,7 +1441,8 @@
         if (overviewText) overlay.find('.ft-endscreen__descr').text(overviewText);
 
         var reactBox = overlay.find('.ft-endscreen__reactions');
-        fetchCubReactions(null, card, function (reactions) {
+        endScreenNet = new Lampa.Reguest();
+        fetchCubReactions(endScreenNet, card, function (reactions) {
             if (!endScreenNode || endScreenNode !== overlay || !reactions || !reactions.length) return;
             var parts = [];
             for (var r = 0; r < reactions.length; r++) {
@@ -1374,6 +1453,7 @@
 
         var actionsBox = overlay.find('.ft-endscreen__actions');
         var countdownBox = overlay.find('.ft-endscreen__countdown');
+        var countdownArmed = false;
 
         function stopCountdown() {
             if (endScreenTimer) {
@@ -1386,13 +1466,13 @@
         function addActionBtn(labelText, isPrimary, onPress) {
             var btn = $('<div class="ft-endscreen__btn selector' + (isPrimary ? ' ft-endscreen__btn--primary' : '') + '"></div>');
             btn.text(labelText);
-            btn.on('hover:enter click', function (e) {
+            btn.on('hover:enter', function (e) {
                 if (e && e.stopPropagation) e.stopPropagation();
                 stopCountdown();
                 onPress();
             });
             btn.on('hover:focus', function () {
-                stopCountdown();
+                if (countdownArmed) stopCountdown();
             });
             actionsBox.append(btn);
             return btn;
@@ -1455,6 +1535,10 @@
             };
             updateCd();
             endScreenTimer = setInterval(function () {
+                if (!endScreenNode || endScreenNode !== overlay) {
+                    stopCountdown();
+                    return;
+                }
                 left--;
                 if (left <= 0) {
                     stopCountdown();
@@ -1474,19 +1558,19 @@
                 },
                 left: function () {
                     stopCountdown();
-                    Navigator.move('left');
+                    if (typeof Navigator !== 'undefined' && Navigator.move) Navigator.move('left');
                 },
                 right: function () {
                     stopCountdown();
-                    Navigator.move('right');
+                    if (typeof Navigator !== 'undefined' && Navigator.move) Navigator.move('right');
                 },
                 up: function () {
                     stopCountdown();
-                    Navigator.move('up');
+                    if (typeof Navigator !== 'undefined' && Navigator.move) Navigator.move('up');
                 },
                 down: function () {
                     stopCountdown();
-                    Navigator.move('down');
+                    if (typeof Navigator !== 'undefined' && Navigator.move) Navigator.move('down');
                 },
                 back: function () {
                     closeEndScreen(true);
@@ -1494,6 +1578,10 @@
             });
             Lampa.Controller.toggle('ft_endscreen');
         }
+
+        setTimeout(function () {
+            countdownArmed = true;
+        }, 200);
     }
 
     function bindPlayerEndScreen() {
@@ -1503,10 +1591,20 @@
             if (!ctx || ctx.handled) return;
             ctx.handled = true;
             activePlayback = null;
-            setTimeout(function () {
+            if (endScreenOpenTimer) clearTimeout(endScreenOpenTimer);
+            endScreenOpenTimer = setTimeout(function () {
+                endScreenOpenTimer = null;
                 showEndScreen(ctx);
             }, 180);
         }
+
+        Lampa.Player.listener.follow('start', function (e) {
+            if (!activePlayback) return;
+            var url = e && e.url ? String(e.url) : '';
+            if (url && activePlayback.videoId && url.indexOf(activePlayback.videoId) === -1 && (Date.now() - activePlayback.startedAt) > 3000) {
+                activePlayback = null;
+            }
+        });
 
         Lampa.Player.listener.follow('ended', function () {
             if (!activePlayback || activePlayback.handled || activePlayback.isMarathon) return;
@@ -1542,8 +1640,11 @@
 
     function playPreparedPlaylist(playlist, playbackCtx) {
         if (!playlist || !playlist.length) return;
+        closeEndScreen(false);
         var appVer = Lampa.Manifest && Lampa.Manifest.app_digital ? Lampa.Manifest.app_digital : 0;
         var forceYt = getPlayerMode() === 'youtube';
+        var useLampaPlayer = (!forceYt && appVer >= 183 && Lampa.Player && Lampa.Player.play) ||
+            (!(Lampa.YouTube && Lampa.YouTube.play) && Lampa.Player && Lampa.Player.play);
 
         var prevCtrl = 'content';
         try {
@@ -1553,7 +1654,7 @@
             }
         } catch (e) {}
 
-        if (playbackCtx) {
+        if (playbackCtx && useLampaPlayer) {
             playbackCtx.prevController = prevCtrl;
             playbackCtx.startedAt = Date.now();
             playbackCtx.lastTime = 0;
@@ -1564,14 +1665,11 @@
             activePlayback = null;
         }
 
-        if (!forceYt && appVer >= 183 && Lampa.Player && Lampa.Player.play) {
+        if (useLampaPlayer) {
             Lampa.Player.play(playlist[0]);
             if (Lampa.Player.playlist) Lampa.Player.playlist(playlist);
         } else if (Lampa.YouTube && Lampa.YouTube.play) {
             Lampa.YouTube.play(playlist[0].id);
-        } else if (Lampa.Player && Lampa.Player.play) {
-            Lampa.Player.play(playlist[0]);
-            if (Lampa.Player.playlist) Lampa.Player.playlist(playlist);
         }
     }
 
@@ -1763,20 +1861,7 @@
 
         this.openCard = function () {
             if (destroyed) return;
-            var cardId = this.is_kinocheck ? data.tmdb_id : data.id;
-            if (!cardId) return;
-            var isTv = isCardTv(data);
-            var payload = this.is_kinocheck
-                ? { id: cardId, title: data.title, name: data.title, media_type: isTv ? 'tv' : 'movie' }
-                : data;
-            Lampa.Activity.push({
-                url: '',
-                component: 'full',
-                id: cardId,
-                method: isTv ? 'tv' : 'movie',
-                card: payload,
-                source: 'tmdb'
-            });
+            openMoviePage(data);
         };
 
         this.showNoTrailerActions = function (allVideos) {
@@ -1841,14 +1926,16 @@
                 return;
             }
             busy = true;
+            var cancelled = false;
             Lampa.Loading.start(function () {
+                cancelled = true;
                 busy = false;
                 abortVideoRequest(videoNet);
                 Lampa.Loading.stop();
             });
             Api.videos(videoNet, data, function (res) {
                 busy = false;
-                if (destroyed) return;
+                if (destroyed || cancelled) return;
                 Lampa.Loading.stop();
                 var all = res.results || [];
                 self.updateLangBadge(all);
@@ -1861,7 +1948,7 @@
                 }
             }, function () {
                 busy = false;
-                if (destroyed) return;
+                if (destroyed || cancelled) return;
                 Lampa.Loading.stop();
                 self.showNoTrailerActions([]);
             }, false);
@@ -1998,21 +2085,23 @@
             }
 
             busy = true;
+            var cancelled = false;
             Lampa.Loading.start(function () {
+                cancelled = true;
                 busy = false;
                 abortVideoRequest(videoNet);
                 Lampa.Loading.stop();
             });
             Api.videos(videoNet, data, function (res) {
                 busy = false;
-                if (destroyed) return;
+                if (destroyed || cancelled) return;
                 Lampa.Loading.stop();
                 var all = res.results || [];
                 self.updateLangBadge(all);
                 renderMenu(all);
             }, function () {
                 busy = false;
-                if (destroyed) return;
+                if (destroyed || cancelled) return;
                 Lampa.Loading.stop();
                 self.openCard();
             }, false);
@@ -2060,7 +2149,7 @@
         };
 
         this.visible = function () {
-            if (this.visibled || destroyed) return;
+            if (this.visibled || destroyed || !this.img) return;
             if (this.is_kinocheck) {
                 this.img.src = data.thumbnail || data.youtube_thumbnail || ('https://img.youtube.com/vi/' + data.id + '/hqdefault.jpg');
             } else if (data.backdrop_path) {
@@ -2124,14 +2213,15 @@
         this.bind = function () {
             var slice = light ? data.results.slice(0, 6) : data.results;
             for (var i = 0; i < slice.length; i++) {
-                this.append(slice[i]);
+                this.append(slice[i], slice);
             }
             var hasMore = (data.total_pages && data.total_pages > 1) || (light && data.results.length > 6);
             if (hasMore) this.more();
             Lampa.Layer.update();
         };
 
-        this.append = function (element) {
+        this.append = function (element, listRef) {
+            var visibleList = listRef || data.results;
             var card = new Trailer(element, {
                 type: data.type,
                 onMarathon: function (startCard) {
@@ -2139,12 +2229,12 @@
                     launchMarathon(data.results, idx >= 0 ? idx : 0);
                 },
                 getNextCard: function (curCard) {
-                    var idx = data.results.indexOf(curCard);
-                    if (idx >= 0 && idx + 1 < data.results.length) return data.results[idx + 1];
+                    var idx = visibleList.indexOf(curCard);
+                    if (idx >= 0 && idx + 1 < visibleList.length) return visibleList[idx + 1];
                     return null;
                 },
                 onPlayCard: function (targetCard) {
-                    var idx = data.results.indexOf(targetCard);
+                    var idx = visibleList.indexOf(targetCard);
                     if (idx >= 0 && items[idx]) {
                         last = items[idx].render()[0];
                         active = idx;
@@ -2337,7 +2427,8 @@
         };
 
         this.start = function () {
-            if (destroyed || Lampa.Activity.active().activity !== this.activity) return;
+            var activeAct = Lampa.Activity.active();
+            if (destroyed || !activeAct || activeAct.activity !== this.activity) return;
             Lampa.Controller.add('content', {
                 toggle: function () {
                     if (items.length) {
@@ -2407,6 +2498,7 @@
         var currentPage = object.page || 1;
         var last;
         var waitload = false;
+        var emptyPageStreak = 0;
         var destroyed = false;
 
         this.create = function () {
@@ -2436,7 +2528,15 @@
                     if (destroyed) return;
                     currentPage = nextPage;
                     object.page = nextPage;
-                    self.append(result, true);
+                    var added = self.append(result, true);
+                    if (added === 0) {
+                        emptyPageStreak++;
+                        if (emptyPageStreak < 3 && currentPage < 50 && currentPage < totalPages) {
+                            self.next();
+                        }
+                    } else {
+                        emptyPageStreak = 0;
+                    }
                 }, function () {
                     waitload = false;
                 });
@@ -2444,10 +2544,11 @@
         };
 
         this.append = function (data, append) {
-            if (!data || !data.results) return;
+            if (!data || !data.results) return 0;
             var hideWatched = isHideWatchedEnabled();
             var candidates = [];
             var i;
+            var addedCount = 0;
 
             for (i = 0; i < data.results.length; i++) {
                 var el = data.results[i];
@@ -2470,6 +2571,7 @@
                 if (Object.prototype.hasOwnProperty.call(seenIds, itemUid)) continue;
                 seenIds[itemUid] = true;
                 rawItems.push(itemEl);
+                addedCount++;
 
                 (function (element) {
                     var card = new Trailer(element, {
@@ -2506,6 +2608,7 @@
                     if (append) Lampa.Controller.collectionAppend(card.render());
                 })(itemEl);
             }
+            return addedCount;
         };
 
         this.build = function (data) {
@@ -2557,7 +2660,8 @@
         };
 
         this.start = function () {
-            if (destroyed || Lampa.Activity.active().activity !== this.activity) return;
+            var activeAct = Lampa.Activity.active();
+            if (destroyed || !activeAct || activeAct.activity !== this.activity) return;
             Lampa.Controller.add('content', {
                 link: this,
                 toggle: function () {
@@ -2906,7 +3010,8 @@
                 media_type: (e.object && e.object.method === 'tv') ? 'tv' : (rawCard.media_type || (rawCard.first_air_date ? 'tv' : 'movie'))
             };
 
-            var render = e.object && e.object.activity && e.object.activity.render ? e.object.activity.render() : null;
+            var act = e.object && e.object.activity ? e.object.activity : null;
+            var render = act && act.render ? act.render() : null;
             if (!render) return;
             var container = render.find('.full-start-new__buttons');
             if (!container || !container.length) container = render.find('.full-start__buttons');
@@ -2918,10 +3023,32 @@
                 '<svg height="24" viewBox="0 0 80 70" fill="none" xmlns="http://www.w3.org/2000/svg">' +
                     '<path fill-rule="evenodd" clip-rule="evenodd" d="M71.2555 2.08955C74.6975 3.2397 77.4083 6.62804 78.3283 10.9306C80 18.7291 80 35 80 35C80 35 80 51.2709 78.3283 59.0694C77.4083 63.372 74.6975 66.7603 71.2555 67.9104C65.0167 70 40 70 40 70C40 70 14.9833 70 8.74453 67.9104C5.3025 66.7603 2.59172 63.372 1.67172 59.0694C0 51.2709 0 35 0 35C0 35 0 18.7291 1.67172 10.9306C2.59172 6.62804 5.3025 3.2395 8.74453 2.08955C14.9833 0 40 0 40 0C40 0 65.0167 0 71.2555 2.08955ZM55.5909 35.0004L29.9773 49.5714V20.4286L55.5909 35.0004Z" fill="currentColor"/>' +
                 '</svg>' +
-                '<span>' + baseLabel + '</span>' +
+                '<span></span>' +
             '</div>');
+            btn.find('span').text(baseLabel);
+
+            var pageDestroyed = false;
+            var activeReq = null;
+            var bgReq = null;
+
+            var onActivity = function (ev) {
+                if (ev && ev.type === 'destroy' && ev.object && ev.object.activity === act) {
+                    pageDestroyed = true;
+                    Lampa.Listener.remove('activity', onActivity);
+                    if (activeReq) {
+                        abortVideoRequest(activeReq);
+                        activeReq = null;
+                    }
+                    if (bgReq) {
+                        abortVideoRequest(bgReq);
+                        bgReq = null;
+                    }
+                }
+            };
+            if (act) Lampa.Listener.follow('activity', onActivity);
 
             function updateBtnLabel(all) {
+                if (pageDestroyed) return;
                 var span = btn.find('span');
                 if (!span || !span.length) return;
                 if (!all || !all.length) {
@@ -2935,6 +3062,7 @@
 
             var busy = false;
             function openVideosList(all) {
+                if (pageDestroyed) return;
                 updateBtnLabel(all);
                 if (!all.length) {
                     Lampa.Noty.show(Lampa.Lang.translate('ft_no_trailers'));
@@ -2971,25 +3099,33 @@
             }
 
             btn.on('hover:enter', function () {
-                if (busy) return;
+                if (busy || pageDestroyed) return;
                 var cached = getCachedVideos(card);
                 if (cached !== null) {
                     openVideosList(cached);
                     return;
                 }
                 busy = true;
-                var req = new Lampa.Reguest();
+                var cancelled = false;
+                activeReq = new Lampa.Reguest();
+                var reqRef = activeReq;
                 Lampa.Loading.start(function () {
+                    cancelled = true;
                     busy = false;
-                    abortVideoRequest(req);
+                    abortVideoRequest(reqRef);
+                    if (activeReq === reqRef) activeReq = null;
                     Lampa.Loading.stop();
                 });
-                Api.videos(req, card, function (res) {
+                Api.videos(reqRef, card, function (res) {
                     busy = false;
+                    if (activeReq === reqRef) activeReq = null;
+                    if (pageDestroyed || cancelled) return;
                     Lampa.Loading.stop();
                     openVideosList(res.results || []);
                 }, function () {
                     busy = false;
+                    if (activeReq === reqRef) activeReq = null;
+                    if (pageDestroyed || cancelled) return;
                     Lampa.Loading.stop();
                     Lampa.Noty.show(Lampa.Lang.translate('ft_no_trailers'));
                 }, false);
@@ -2999,10 +3135,13 @@
             if (cachedNow !== null) {
                 updateBtnLabel(cachedNow);
             } else if (isPrefetchEnabled()) {
-                var bgReq = new Lampa.Reguest();
+                bgReq = new Lampa.Reguest();
                 Api.videos(bgReq, card, function (res) {
+                    bgReq = null;
                     updateBtnLabel(res.results || []);
-                }, function () {}, true);
+                }, function () {
+                    bgReq = null;
+                }, true);
             }
 
             var nativeTrailer = container.find('.view--trailer');
@@ -3018,10 +3157,12 @@
         if (!Lampa.Storage || !Lampa.Storage.listener || !Lampa.Storage.listener.follow) return;
         Lampa.Storage.listener.follow('change', function (e) {
             if (!e || !e.name) return;
+            if (e.name === 'ft_watched_ids') {
+                invalidateWatchedCache();
+                return;
+            }
             if (e.name === 'language' || e.name === 'tmdb_lang' || e.name.indexOf('ft_') === 0) {
-                if (e.name !== 'ft_watched_ids') {
-                    clearAllCaches(false);
-                }
+                clearAllCaches(false);
                 if (e.name === 'ft_hide_cub_menu') {
                     syncDuplicateMenuVisibility();
                 }
@@ -3071,7 +3212,7 @@
         );
 
         Lampa.Template.add('free_trailer_style', '' +
-            '<style>' +
+            '<style id="ft-style">' +
                 '.ft-hidden-dup{display:none!important;}' +
                 '.card.card--free-trailer,.card-more.more--free-trailers{width:25.7em;}' +
                 '.card.card--free-trailer .card__view{padding-bottom:56%;margin-bottom:0;position:relative;}' +
@@ -3132,8 +3273,9 @@
                         '<path fill-rule="evenodd" clip-rule="evenodd" d="M71.2555 2.08955C74.6975 3.2397 77.4083 6.62804 78.3283 10.9306C80 18.7291 80 35 80 35C80 35 80 51.2709 78.3283 59.0694C77.4083 63.372 74.6975 66.7603 71.2555 67.9104C65.0167 70 40 70 40 70C40 70 14.9833 70 8.74453 67.9104C5.3025 66.7603 2.59172 63.372 1.67172 59.0694C0 51.2709 0 35 0 35C0 35 0 18.7291 1.67172 10.9306C2.59172 6.62804 5.3025 3.2395 8.74453 2.08955C14.9833 0 40 0 40 0C40 0 65.0167 0 71.2555 2.08955ZM55.5909 35.0004L29.9773 49.5714V20.4286L55.5909 35.0004Z" fill="currentColor"/>' +
                     '</svg>' +
                 '</div>' +
-                '<div class="menu__text">' + title + '</div>' +
+                '<div class="menu__text"></div>' +
             '</li>');
+            button.find('.menu__text').text(title);
 
             button.on('hover:enter', function () {
                 Lampa.Activity.push({
@@ -3145,7 +3287,9 @@
             });
 
             $('.menu .menu__list').eq(0).append(button);
-            $('body').append(Lampa.Template.get('free_trailer_style', {}, true));
+            if (!document.getElementById('ft-style')) {
+                $('body').append(Lampa.Template.get('free_trailer_style', {}, true));
+            }
             syncDuplicateMenuVisibility();
             setTimeout(syncDuplicateMenuVisibility, 1500);
             setTimeout(syncDuplicateMenuVisibility, 4000);

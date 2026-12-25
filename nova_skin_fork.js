@@ -1849,9 +1849,20 @@
 
     var deadline = Date.now() + PROBE_BUDGET;
     var index = 0;
+    var activeWorkers = 0;
+
+    function releaseNet(net) {
+      if (!net) return;
+      var pos = probe_nets.indexOf(net);
+      if (pos !== -1) probe_nets.splice(pos, 1);
+      try { net.clear(); } catch (e) {}
+    }
 
     var step = function () {
-      if (!probe_busy || index >= queue.length) return;
+      if (!probe_busy || index >= queue.length) {
+        if (activeWorkers <= 0) probe_busy = false;
+        return;
+      }
       if (Date.now() > deadline) return probeStop();
 
       var entry = queue[index++];
@@ -1859,22 +1870,26 @@
       try { net = new Lampa.Reguest(); } catch (e) { net = null; }
       if (!net) return probeStop();
 
+      activeWorkers++;
       probe_nets.push(net);
       try { net.timeout(PROBE_TIMEOUT); } catch (e) {}
 
-      var done = function (answer) {
+      var settled = false;
+      var finishOne = function (answer) {
+        if (settled) return;
+        settled = true;
+        activeWorkers--;
+        releaseNet(net);
         probeAnswer(entry.key, answer);
         step();
       };
 
       try {
-        net['native'](probeUrlFor(entry.key), done, function () {
-          probeAnswer(entry.key, '');
-          step();
+        net['native'](probeUrlFor(entry.key), finishOne, function () {
+          finishOne('');
         }, false, { dataType: 'text' });
       } catch (e) {
-        probeAnswer(entry.key, '');
-        step();
+        finishOne('');
       }
     };
 
@@ -2929,8 +2944,12 @@
     // If an image is already visible on this thumb, pre-decode off-screen before swapping src (zero tearing/flash)
     if (thumb.hasClass('nl-card__thumb--loaded') && typeof Image === 'function') {
       var pre = new Image();
-      try { pre.decoding = 'async'; } catch (e) {}
-      pre.onload = function () {
+      var preHandled = false;
+      var onPreLoad = function () {
+        if (preHandled) return;
+        preHandled = true;
+        pre.onload = null;
+        pre.onerror = null;
         if (img._novaSeq !== seq) return;
         img._novaFbTried = !!fallback;
         img.onload = null;
@@ -2938,9 +2957,18 @@
         img.src = art;
         reveal();
       };
-      pre.onerror = tryFallback;
+      var onPreErr = function () {
+        if (preHandled) return;
+        preHandled = true;
+        pre.onload = null;
+        pre.onerror = null;
+        tryFallback();
+      };
+      try { pre.decoding = 'async'; } catch (e) {}
+      pre.onload = onPreLoad;
+      pre.onerror = onPreErr;
       pre.src = art;
-      if (pre.complete && pre.naturalWidth > 0) pre.onload();
+      if (pre.complete && pre.naturalWidth > 0) onPreLoad();
       return;
     }
 
@@ -2949,7 +2977,12 @@
     if (fallback) thumb.addClass('nl-card__thumb--fallback');
     else thumb.removeClass('nl-card__thumb--fallback');
 
+    var imgHandled = false;
     img.onload = function () {
+      if (imgHandled) return;
+      imgHandled = true;
+      img.onload = null;
+      img.onerror = null;
       if (img._novaSeq !== seq) return;
       if (!liteMode() && typeof img.decode === 'function') {
         var settled = false;
@@ -2969,9 +3002,20 @@
       }
       reveal();
     };
-    img.onerror = tryFallback;
+    img.onerror = function () {
+      if (imgHandled) return;
+      imgHandled = true;
+      img.onload = null;
+      img.onerror = null;
+      tryFallback();
+    };
     img.src = art;
-    if (img.complete && img.naturalWidth > 0) reveal();
+    if (img.complete && img.naturalWidth > 0) {
+      imgHandled = true;
+      img.onload = null;
+      img.onerror = null;
+      reveal();
+    }
   }
 
   var card_watchers = [];
@@ -3019,6 +3063,10 @@
 
     function take() {
       if (done) return true;
+      if (tries > 0 && (!thumb[0] || !document.body || !document.body.contains(thumb[0]))) {
+        stop();
+        return true;
+      }
       var src = '';
       if (imgNode) {
         try { src = imgNode.getAttribute('src') || ''; } catch (e) { src = ''; }
@@ -3045,8 +3093,8 @@
       observer = null;
     }
 
-    var stepMs = observer ? 150 : (liteMode() ? 160 : 60);
-    var maxTries = observer ? 28 : (liteMode() ? 35 : 85);
+    var stepMs = observer ? 400 : (liteMode() ? 180 : 80);
+    var maxTries = observer ? 12 : (liteMode() ? 30 : 65);
     timer = setInterval(function () {
       tries++;
       if (take()) return;
@@ -3072,6 +3120,10 @@
 
     function take() {
       if (done) return true;
+      if (tries > 0 && (!slot[0] || !document.body || !document.body.contains(slot[0]))) {
+        stop();
+        return true;
+      }
       var value = 0;
       try {
         value = digits(item.origin.find('.online-prestige__episode-number,.lumio-prestige__episode-mark b').first().text());
@@ -3090,8 +3142,8 @@
 
     if (take()) return;
 
-    var stepMs = liteMode() ? 200 : 100;
-    var maxTries = liteMode() ? 30 : 60;
+    var stepMs = liteMode() ? 220 : 120;
+    var maxTries = liteMode() ? 28 : 50;
     timer = setInterval(function () {
       tries++;
       if (take()) return;
@@ -3396,11 +3448,12 @@
       if (raceTimer) { clearTimeout(raceTimer); raceTimer = null; }
       var cbs = season_ep_pending[key] || [];
       delete season_ep_pending[key];
-      if (map && Object.keys(map).length) {
-        writeSeasonEpStore(key, map);
-        for (var i = 0; i < cbs.length; i++) {
-          try { cbs[i](map); } catch (e) {}
-        }
+      var validMap = (map && Object.keys(map).length) ? map : null;
+      if (validMap) {
+        writeSeasonEpStore(key, validMap);
+      }
+      for (var i = 0; i < cbs.length; i++) {
+        try { cbs[i](validMap); } catch (e) {}
       }
     }
 
@@ -3492,12 +3545,25 @@
 
     var done = false;
     var fbTimer = setTimeout(function () {
+      fbTimer = null;
       if (!done) fillMissingFallbacks(wantId, sNum);
     }, 450);
 
-    loadSeasonEpisodes(sNum, function (epMap) {
+    registerCardWatcher(function () {
       done = true;
-      clearTimeout(fbTimer);
+      if (fbTimer) {
+        clearTimeout(fbTimer);
+        fbTimer = null;
+      }
+    });
+
+    loadSeasonEpisodes(sNum, function (epMap) {
+      if (done) return;
+      done = true;
+      if (fbTimer) {
+        clearTimeout(fbTimer);
+        fbTimer = null;
+      }
       applyEpisodeMapToItems(epMap, wantId, sNum);
     });
   }
@@ -3931,6 +3997,8 @@
     return out;
   }
 
+  var LOGO_INFLIGHT = {};
+
   function logoFetch(target, done) {
     var card = target || movie;
     if (!logoOn() || !card || !card.id) return done('');
@@ -3945,16 +4013,28 @@
       return done(entry.p);
     }
 
+    if (LOGO_INFLIGHT[cache_key]) {
+      if (typeof done === 'function') LOGO_INFLIGHT[cache_key].push(done);
+      return;
+    }
+
     var urls = logoUrls(card);
     if (!urls.length) return done('');
+
+    LOGO_INFLIGHT[cache_key] = typeof done === 'function' ? [done] : [];
 
     var at = 0;
     var answered = false;
 
     var finish = function (path) {
-      logoRemember(cache_key, path, answered);
-      if (path) logoWarm(path);
-      done(path || '');
+      var res = path || '';
+      logoRemember(cache_key, res, answered);
+      if (res) logoWarm(res);
+      var waiters = LOGO_INFLIGHT[cache_key] || [];
+      delete LOGO_INFLIGHT[cache_key];
+      for (var i = 0; i < waiters.length; i++) {
+        try { waiters[i](res); } catch (e) {}
+      }
     };
 
     var step = function () {
@@ -3965,12 +4045,14 @@
       if (!net) return finish('');
       try { net.timeout(8000); } catch (e) {}
       net.silent(url, function (answer) {
+        try { net.clear(); } catch (e) {}
         var list = answer && typeof answer === 'object' ? answer.logos : null;
         if (list && typeof list.length === 'number') answered = true;
         var path = logoPick(list);
         if (path) return finish(path);
         step();
       }, function () {
+        try { net.clear(); } catch (e) {}
         step();
       });
     };
@@ -4006,6 +4088,7 @@
 
   var SEASON_PLANNED_TTL_OK = 24 * 60 * 60 * 1000;
   var SEASON_PLANNED_TTL_ZERO = 60 * 60 * 1000;
+  var SEASON_PLANNED_INFLIGHT = {};
 
   function seasonPlanned(season, done) {
     var id = tmdbId();
@@ -4019,27 +4102,41 @@
       if (Date.now() - (rec.t || 0) < ttl) return done(rec.c);
     }
 
+    if (SEASON_PLANNED_INFLIGHT[key]) {
+      if (typeof done === 'function') SEASON_PLANNED_INFLIGHT[key].push(done);
+      return;
+    }
+
     var api = null;
     try { api = Lampa.Api.sources.tmdb; } catch (e) { api = null; }
     if (!api || typeof api.get !== 'function') return done(0);
 
-    var keep = function (count) {
-      var now = cached('nova_lumio_season_cache', 300, {});
-      if (now && typeof now === 'object') {
-        now[key] = { c: count || 0, t: Date.now() };
-        save('nova_lumio_season_cache', now);
+    SEASON_PLANNED_INFLIGHT[key] = typeof done === 'function' ? [done] : [];
+
+    var settle = function (count, persist) {
+      var val = count || 0;
+      if (persist) {
+        var now = cached('nova_lumio_season_cache', 300, {});
+        if (now && typeof now === 'object') {
+          now[key] = { c: val, t: Date.now() };
+          save('nova_lumio_season_cache', now);
+        }
       }
-      done(count || 0);
+      var waiters = SEASON_PLANNED_INFLIGHT[key] || [];
+      delete SEASON_PLANNED_INFLIGHT[key];
+      for (var i = 0; i < waiters.length; i++) {
+        try { waiters[i](val); } catch (e) {}
+      }
     };
 
     try {
       api.get('tv/' + id + '/season/' + season, {}, function (data) {
-        keep((data && data.episodes && data.episodes.length) || 0);
+        settle((data && data.episodes && data.episodes.length) || 0, true);
       }, function () {
-        done(0);
+        settle(0, false);
       });
     } catch (e) {
-      done(0);
+      settle(0, false);
     }
   }
 
@@ -5604,6 +5701,8 @@
     enrichSeasonEpisodes();
   }
 
+  var relayout_timer = null;
+
   function relayout() {
     try {
       if (!Lampa.Layer || typeof Lampa.Layer.update !== 'function') return;
@@ -5611,7 +5710,9 @@
       if (!current || !current.activity) return;
       var target = current.activity.render();
       Lampa.Layer.update(target);
-      setTimeout(function () {
+      clearTimeout(relayout_timer);
+      relayout_timer = setTimeout(function () {
+        relayout_timer = null;
         try { Lampa.Layer.update(target); } catch (e) {}
       }, 120);
     } catch (e) {}
@@ -5651,6 +5752,8 @@
     timer = null;
     clearTimeout(transient_empty_timer);
     transient_empty_timer = null;
+    clearTimeout(relayout_timer);
+    relayout_timer = null;
     if (rafId && typeof cancelAnimationFrame === 'function') {
       try { cancelAnimationFrame(rafId); } catch (e) {}
       rafId = 0;
@@ -5976,6 +6079,8 @@
     LOGO_MEM = {};
     LOGO_WARM = {};
     LOGO_BLIND = {};
+    LOGO_INFLIGHT = {};
+    SEASON_PLANNED_INFLIGHT = {};
     probe_done_for = 0;
     probe_auto_stamp = '';
     probe_auto_memo = '';
@@ -5986,6 +6091,7 @@
     save('nova_lumio_source_quality_v2', {});
     save('nova_lumio_probe_cache', {});
     save('nova_lumio_season_cache', {});
+    save(SEASON_EP_STORE_KEY, {});
     season_ep_cache = {};
     season_ep_pending = {};
     try {

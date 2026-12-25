@@ -5,7 +5,7 @@
   window.__skipIntroV4Loaded = true;
   window.__skipIntroV3Loaded = true;
   window.__skipIntroLoaded = true;
-  window.__skipIntroVersion = '5.2';
+  window.__skipIntroVersion = '5.3';
 
   try {
 
@@ -352,7 +352,17 @@
       set: function (key, val, ttlMs) {
         var exp = ttlMs ? (Date.now() + ttlMs) : 0;
         var rec = { val: val, exp: exp };
-        if (Object.keys(this.mem).length > 120) this.mem = {};
+        var memKeys = Object.keys(this.mem);
+        if (memKeys.length > 120) {
+          var removed = 0;
+          for (var i = 0; i < memKeys.length && removed < 40; i++) {
+            var mk = memKeys[i];
+            if (!this._queued[mk] && mk !== key) {
+              delete this.mem[mk];
+              removed++;
+            }
+          }
+        }
         this.mem[key] = rec;
         if (!this._queued[key]) {
           this._queued[key] = true;
@@ -372,7 +382,18 @@
             delete self._queued[k];
             var rec = self.mem[k];
             if (rec) {
-              try { localStorage.setItem('skipv5_' + k, JSON.stringify(rec)); } catch (e) {}
+              var payload = '';
+              try { payload = JSON.stringify(rec); } catch (e0) { payload = ''; }
+              if (payload) {
+                try {
+                  localStorage.setItem('skipv5_' + k, payload);
+                } catch (e) {
+                  try {
+                    self._evictOldestStorage(8);
+                    localStorage.setItem('skipv5_' + k, payload);
+                  } catch (e2) {}
+                }
+              }
             }
             n++;
           }
@@ -380,11 +401,43 @@
         };
         if (typeof window.requestIdleCallback === 'function') {
           this._flushTimer = setTimeout(function () {
-            window.requestIdleCallback(run, { timeout: 2000 });
+            try {
+              window.requestIdleCallback(run, { timeout: 2000 });
+            } catch (e) {
+              run();
+            }
           }, 1200);
         } else {
           this._flushTimer = setTimeout(run, 1500);
         }
+      },
+
+      _evictOldestStorage: function (count) {
+        try {
+          var now = Date.now();
+          var items = [];
+          for (var i = 0; i < localStorage.length; i++) {
+            var k = localStorage.key(i);
+            if (!k || k.indexOf('skipv5_') !== 0) continue;
+            var exp = 0;
+            try {
+              var p = JSON.parse(localStorage.getItem(k) || 'null');
+              if (!p || (p.exp && now >= p.exp)) {
+                localStorage.removeItem(k);
+                continue;
+              }
+              exp = p.exp || 0;
+            } catch (e) {
+              localStorage.removeItem(k);
+              continue;
+            }
+            items.push({ k: k, exp: exp });
+          }
+          items.sort(function (a, b) { return a.exp - b.exp; });
+          for (var j = 0; j < items.length && j < (count || 8); j++) {
+            localStorage.removeItem(items[j].k);
+          }
+        } catch (e) {}
       },
 
       prune: function () {
@@ -571,8 +624,8 @@
             return p ? self.xhr(p, opts) : null;
           });
         }
-        return self.xhr(url, opts).catch(function () {
-          if (host) self._nativeHosts[host] = true;
+        return self.xhr(url, opts).catch(function (err) {
+          if (host && err && err.message === 'network') self._nativeHosts[host] = true;
           return hasReguest ? self.reguest(url, opts) : Promise.reject(new Error('no_reguest'));
         }).catch(function () {
           var p = self.proxied(url);
@@ -660,14 +713,19 @@
         var ck = 'tmdb_' + (isMovie ? 'm_' : 't_') + imdbId;
         var cached = Cache.get(ck);
         if (cached !== null) return Promise.resolve(cached > 0 ? cached : null);
+        if (this._inflight[ck]) return this._inflight[ck];
 
+        var self = this;
         var path = 'find/' + encodeURIComponent(imdbId) + '?external_source=imdb_id';
-        return Net.getJson(this.apiUrl(path)).then(function (j) {
+        var p = Net.getJson(this.apiUrl(path)).then(function (j) {
+          delete self._inflight[ck];
           var list = j ? (isMovie ? j.movie_results : j.tv_results) : null;
           var id = (list && list.length && list[0] && list[0].id) ? toInt(list[0].id) : -1;
           Cache.set(ck, id || -1, id > 0 ? Cache.ttlHit : Cache.ttlMiss);
           return id > 0 ? id : null;
-        }).catch(function () { return null; });
+        }).catch(function () { delete self._inflight[ck]; return null; });
+        this._inflight[ck] = p;
+        return p;
       },
 
       getTvInfo: function (tmdbId) {
@@ -911,14 +969,18 @@
         return { segments: segs, signal: segs.length ? sig : 0, name: sourceName };
       },
 
+      _wbiInflight: null,
+
       wbiKey: function () {
         var self = this;
         var cached = Cache.get('bili_wbi');
         if (cached) return Promise.resolve(cached);
-        return Net.getJson('https://api.bilibili.com/x/web-interface/nav', {
+        if (this._wbiInflight) return this._wbiInflight;
+        this._wbiInflight = Net.getJson('https://api.bilibili.com/x/web-interface/nav', {
           preferNative: true,
           headers: { 'User-Agent': self.UA, 'Referer': 'https://www.bilibili.com/' }
         }).then(function (j) {
+          self._wbiInflight = null;
           var img = j && j.data && j.data.wbi_img;
           if (!img || !img.img_url || !img.sub_url) return null;
           function stem(u) {
@@ -933,7 +995,11 @@
           for (var i = 0; i < 32; i++) key += raw.charAt(self.WBI_TAB[i]);
           Cache.set('bili_wbi', key, 24 * 3600 * 1000);
           return key;
-        }).catch(function () { return null; });
+        }).catch(function () {
+          self._wbiInflight = null;
+          return null;
+        });
+        return this._wbiInflight;
       },
 
       parseJsonp: function (txt) {
@@ -1220,11 +1286,12 @@
             function tryCand(idx) {
               if (idx >= top.length) return Promise.resolve({ segments: [], signal: 0, name: 'AnimeSkip' });
               var epObj = top[idx];
-              var tsCk = 'askip_ts_' + String(epObj.id).replace(/[^A-Za-z0-9-]/g, '');
+              var safeEpId = String(epObj.id || '').replace(/[^A-Za-z0-9_-]/g, '');
+              var tsCk = 'askip_ts_' + safeEpId;
               var cachedTs = Cache.get(tsCk);
               var pTs = cachedTs !== null
                 ? Promise.resolve(cachedTs)
-                : gql('findTimestampsByEpisodeId(episodeId: "' + epObj.id + '") { at type { name } }', 'findTimestampsByEpisodeId')
+                : gql('findTimestampsByEpisodeId(episodeId: "' + safeEpId + '") { at type { name } }', 'findTimestampsByEpisodeId')
                     .then(function (arr) {
                       if (arr) Cache.set(tsCk, arr, 24 * 3600 * 1000);
                       return arr;
@@ -1603,7 +1670,7 @@
 
       fetchAll: function (meta, dur, onPartial) {
         var self = this;
-        var durRound = dur > 0 ? Math.round(dur) : -1;
+        var durRound = dur > 0 ? Math.round(dur / 5) * 5 : -1;
         var cacheKey = 'all5_' + (meta.imdbId || '') + '|' + (meta.tmdbId != null ? meta.tmdbId : '') +
           '|' + (meta.tvdbId != null ? meta.tvdbId : '') +
           '|' + (meta.isMovie ? 'm' : ('s' + meta.season + 'e' + meta.episode)) + '|' + durRound;
@@ -2751,10 +2818,18 @@
         this.el.classList.add('visible');
 
         var self = this;
-        this._autoTm = setTimeout(function () {
-          self._autoTm = null;
-          if (self.visible && self.el && typeof self.el._onSkip === 'function') self.el._onSkip();
-        }, 4000);
+        var scheduleAuto = function (delay) {
+          self._autoTm = setTimeout(function () {
+            self._autoTm = null;
+            if (!self.visible || !self.el || typeof self.el._onSkip !== 'function') return;
+            if (C.video && C.video.paused && !C.video.ended) {
+              scheduleAuto(1000);
+              return;
+            }
+            self.el._onSkip();
+          }, delay);
+        };
+        scheduleAuto(4000);
       },
 
       showUndo: function (fromSec, onUndo) {
@@ -2871,9 +2946,10 @@
       parseTitleEp: function (title) {
         if (!title) return null;
         var s = String(title);
-        var m = s.match(/[Ss](\d{1,2})\s*[Ee](\d{1,3})/) ||
+        var m = s.match(/[Ss](\d{1,2})[\s._-]*[Ee](\d{1,3})/) ||
           s.match(/(\d{1,2})\s*[xXхХ]\s*(\d{1,3})/) ||
-          s.match(/(\d{1,2})\s*(?:сезон|season)[^\d]{1,12}(\d{1,3})\s*(?:серия|серія|ep|episode)/i);
+          s.match(/(\d{1,2})\s*(?:сезон|season)[^\d]{1,12}(\d{1,3})\s*(?:серия|серія|ep|episode)/i) ||
+          s.match(/(?:сезон|season)\s*(\d{1,2})[^\d]{1,12}(?:серия|серія|ep|episode)\s*(\d{1,3})/i);
         if (!m) return null;
         var sn = toInt(m[1]), ep = toInt(m[2]);
         return (sn >= 1 && ep >= 1) ? { season: sn, episode: ep } : null;
@@ -3315,7 +3391,7 @@
             var dur = this.validDur(v);
             if (dur > 0 && this.fetchedDur > 0 && Math.abs(dur - this.fetchedDur) > 30) {
               this.scheduleFetch(v, 500);
-            } else if (dur > 0 && this.fetchedDur === 0 && !this._fetchTimer && this.meta && this.meta.trackable) {
+            } else if (dur > 0 && this.fetchedDur <= 0 && !this._fetchTimer && this.meta && this.meta.trackable) {
               this.scheduleFetch(v, 600);
             }
 
@@ -3358,6 +3434,7 @@
         this.subsTried = false; this.fetchedDur = 0;
         UI.hide();
         UI.hideUndo();
+        UI.renderTimeline([], 0);
         UI.bindPanelEvents();
 
         var meta = Meta.resolve(this.payload);
@@ -3390,7 +3467,7 @@
               self.payloadSegs = PayloadSegs.parse(self.meta.rawSegments, d);
             }
             self.rebuild();
-            if (d > 0 && self.fetchedDur > 0 && Math.abs(d - self.fetchedDur) > 30) {
+            if (d > 0 && ((self.fetchedDur > 0 && Math.abs(d - self.fetchedDur) > 30) || self.fetchedDur < 0)) {
               self.scheduleFetch(v, 400);
             }
           }, 300);
@@ -3594,6 +3671,12 @@
               UI.setDocked(false);
               if (mode === 'full') {
                 this.activeMode = 'full';
+              } else if (mode === 'auto' && !this.dismissed[key]) {
+                this.activeMode = 'auto';
+                UI.showAuto(label,
+                  function () { self.performSkipCurrent(); },
+                  function () { self.dismissed[key] = true; self.activeKey = null; self.activeSeg = null; self.activeMode = null; UI.hide(); }
+                );
               } else {
                 this.activeMode = 'brief';
                 UI.startBriefTimer(function (inMenu) { self.briefShown[key] = true; if (inMenu) self.activeMode = 'docked'; });
@@ -3639,11 +3722,23 @@
           if (window.Lampa && Lampa.Player && typeof Lampa.Player.playlist === 'function') {
             var pl = Lampa.Player.playlist();
             if (pl && pl.length > 1) {
+              if (Lampa.PlayerPlaylist && typeof Lampa.PlayerPlaylist.position === 'function') {
+                var pos = Lampa.PlayerPlaylist.position();
+                if (typeof pos === 'number' && pos >= 0) return pos < pl.length - 1;
+              }
               var cur = typeof Lampa.Player.played === 'function' ? Lampa.Player.played() : -1;
-              if (typeof cur === 'number') return cur >= 0 && cur < pl.length - 1;
+              if (typeof cur === 'number' && cur >= 0) return cur < pl.length - 1;
               if (cur && typeof cur === 'object') {
                 var idx = pl.indexOf(cur);
-                return idx >= 0 && idx < pl.length - 1;
+                if (idx >= 0) return idx < pl.length - 1;
+              }
+              if (typeof Lampa.Player.playdata === 'function') {
+                var pd = Lampa.Player.playdata();
+                if (pd && pd.url) {
+                  for (var i = 0; i < pl.length; i++) {
+                    if (pl[i] && pl[i].url === pd.url) return i < pl.length - 1;
+                  }
+                }
               }
             }
           }
@@ -3652,7 +3747,7 @@
       },
 
       doUndo: function (fromTime) {
-        if (!this.video) return;
+        if (!this.video || !isFinite(fromTime) || fromTime < 0) return;
         var self = this;
         var vRef = this.video;
         var wasPlaying = !vRef.paused && !vRef.ended;
@@ -3700,6 +3795,7 @@
         var wasPlaying = !vRef.paused && !vRef.ended;
         var d = this.validDur(vRef);
         var target = d ? Math.min(seg.end, Math.max(0, d - 0.5)) : seg.end;
+        if (!isFinite(target) || target < 0) return;
         try { vRef.currentTime = target; } catch (e) {}
         if (wasPlaying) {
           setTimeout(function () {
