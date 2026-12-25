@@ -470,6 +470,7 @@
     mine.list[name] = label;
     mine.t = Date.now();
     all[id] = mine;
+    capMap(all, 300);
     save('nova_lumio_source_quality_v2', all);
   }
 
@@ -524,6 +525,7 @@
     var mine = probeCache(id);
     mine.list[name] = { s: state, c: count || 0, t: Date.now() };
     all[id] = mine;
+    capMap(all, 250);
     save('nova_lumio_probe_cache', all);
   }
 
@@ -1304,14 +1306,27 @@
     if (!chain.length) return;
     var at = 0;
 
-    node.onload = function () { back.addClass('nl-hero__bg--loaded'); };
+    node.onload = function () {
+      node.onload = null;
+      node.onerror = null;
+      back.addClass('nl-hero__bg--loaded');
+    };
     node.onerror = function () {
       back.removeClass('nl-hero__bg--loaded');
       at++;
-      if (at >= chain.length) return;
+      if (at >= chain.length) {
+        node.onload = null;
+        node.onerror = null;
+        return;
+      }
       node.src = chain[at];
     };
     node.src = chain[0];
+    if (node.complete && node.naturalWidth > 0) {
+      node.onload = null;
+      node.onerror = null;
+      back.addClass('nl-hero__bg--loaded');
+    }
   }
 
   function runtimeText(seconds) {
@@ -3901,17 +3916,24 @@
       try { probe = new Image(); } catch (e) { return done('blind'); }
       probe.crossOrigin = 'anonymous';
       probe.onload = function () {
+        probe.onload = null;
+        probe.onerror = null;
         var tone = '';
         try { tone = logoMeasure(probe); } catch (e) { tone = ''; }
         if (tone !== 'invert' && tone !== 'glow' && tone !== 'ok') return step();
         var now = cached(LOGO_TONE_KEY, 500, {});
         if (now && typeof now === 'object') {
           now[src] = tone;
+          capMap(now, 300);
           save(LOGO_TONE_KEY, now);
         }
         done(tone);
       };
-      probe.onerror = step;
+      probe.onerror = function () {
+        probe.onload = null;
+        probe.onerror = null;
+        step();
+      };
       probe.src = url;
     };
     step();
@@ -3959,6 +3981,7 @@
     var box = cached(LOGO_CACHE_KEY, 500, {});
     if (box && typeof box === 'object') {
       box[key] = { p: path || '', t: Date.now() };
+      capMap(box, 300);
       save(LOGO_CACHE_KEY, box);
     }
   }
@@ -4119,6 +4142,7 @@
         var now = cached('nova_lumio_season_cache', 300, {});
         if (now && typeof now === 'object') {
           now[key] = { c: val, t: Date.now() };
+          capMap(now, 250);
           save('nova_lumio_season_cache', now);
         }
       }
@@ -4189,8 +4213,9 @@
 
     if (withArt) {
       var meta = ui.hero.find('.nl-hero__meta').empty();
-      if (movie.vote_average) {
-        meta.append('<div>\u2605 ' + parseFloat(movie.vote_average + '').toFixed(1) + '</div>');
+      var vote = parseFloat(movie.vote_average);
+      if (isFinite(vote) && vote >= 0.1) {
+        meta.append('<div>\u2605 ' + vote.toFixed(1) + '</div>');
       }
       var year = ((movie.release_date || movie.first_air_date || '') + '').slice(0, 4);
       if (year) meta.append('<div>' + esc(year) + '</div>');
@@ -4279,8 +4304,9 @@
       var meta = ui.hero.find('.nl-hero__meta').empty();
       var badge = shortQuality(target.quality);
       if (badge) meta.append('<div class="nl-badge">' + esc(badge) + '</div>');
-      if (movie.vote_average) {
-        meta.append('<div>\u2605 ' + parseFloat(movie.vote_average + '').toFixed(1) + '</div>');
+      var vote = parseFloat(movie.vote_average);
+      if (isFinite(vote) && vote >= 0.1) {
+        meta.append('<div>\u2605 ' + vote.toFixed(1) + '</div>');
       }
       var year = ((movie.release_date || movie.first_air_date || '') + '').slice(0, 4);
       if (year) meta.append('<div>' + esc(year) + '</div>');
@@ -4878,6 +4904,8 @@
     return index;
   }
 
+  var preselect_timer = null;
+
   function preselectPage(key) {
     var index = keyIndex(key);
     if (index < 0) return false;
@@ -4894,7 +4922,11 @@
     ui_focus = '';
     ui_page = page.start;
     ui_page_focus = index;
-    setTimeout(redraw, 0);
+    clearTimeout(preselect_timer);
+    preselect_timer = setTimeout(function () {
+      preselect_timer = null;
+      if (inSkin()) redraw();
+    }, 0);
     return true;
   }
 
@@ -5416,6 +5448,10 @@
       hop_timer = setInterval(function () {
         if (!ui.root || !ui.root.parent().length || !slot.parent().length) return hopStop();
         if (ui_open === 'source') return;
+        try {
+          var ctrl = Lampa.Controller && Lampa.Controller.enabled ? Lampa.Controller.enabled() : null;
+          if (ctrl && ctrl.name && ctrl.name !== 'content') return;
+        } catch (e) {}
         tic--;
         render();
         if (tic > 0) return;
@@ -5432,6 +5468,7 @@
       clarify.attr('data-nl-focus', 'note:clarify');
       clarify.append(ICON.search).append($('<span></span>').text(text('nova_clarify', 'nova_lumio_clarify')));
       bind(clarify, function () {
+        hopStop();
         try { search.trigger('hover:enter'); } catch (e) {}
       });
       actions.append(clarify);
@@ -5754,6 +5791,8 @@
     transient_empty_timer = null;
     clearTimeout(relayout_timer);
     relayout_timer = null;
+    clearTimeout(preselect_timer);
+    preselect_timer = null;
     if (rafId && typeof cancelAnimationFrame === 'function') {
       try { cancelAnimationFrame(rafId); } catch (e) {}
       rafId = 0;

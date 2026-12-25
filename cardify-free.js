@@ -4,6 +4,58 @@
   if (window.plugin_cardify_free_ready) return;
   window.plugin_cardify_free_ready = true;
 
+  var ytWaiters = [];
+  var ytLoading = false;
+
+  function ensureYouTubeApi(cb) {
+    if (typeof YT !== 'undefined' && YT && YT.Player) {
+      cb(true);
+      return;
+    }
+
+    ytWaiters.push(cb);
+    if (ytLoading) return;
+    ytLoading = true;
+
+    var settled = false;
+    var finish = function (ok) {
+      if (settled) return;
+      settled = true;
+      ytLoading = false;
+      clearTimeout(timeoutId);
+      var list = ytWaiters.slice(0);
+      ytWaiters = [];
+      for (var i = 0; i < list.length; i++) {
+        try { list[i](ok); } catch (e) {}
+      }
+    };
+
+    var timeoutId = setTimeout(function () {
+      finish(typeof YT !== 'undefined' && YT && YT.Player ? true : false);
+    }, 8000);
+
+    var prevReady = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = function () {
+      if (typeof prevReady === 'function') {
+        try { prevReady(); } catch (e) {}
+      }
+      finish(true);
+    };
+
+    try {
+      var existing = document.querySelector('script[src*="youtube.com/iframe_api"]');
+      if (!existing) {
+        var tag = document.createElement('script');
+        tag.src = 'https://www.youtube.com/iframe_api';
+        tag.async = true;
+        tag.onerror = function () { finish(false); };
+        (document.head || document.body).appendChild(tag);
+      }
+    } catch (e) {
+      finish(false);
+    }
+  }
+
   function activeActivity() {
     try {
       var act = Lampa.Activity.active();
@@ -19,6 +71,30 @@
       return ctrl ? ctrl.name : '';
     } catch (e) {
       return '';
+    }
+  }
+
+  function isMainPlayerOpen() {
+    try {
+      return !!(window.Lampa && Lampa.Player && typeof Lampa.Player.opened === 'function' && Lampa.Player.opened());
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function getTrailerDelay() {
+    try {
+      var raw = parseInt(Lampa.Storage.get('cardify_trailer_delay', '1200'), 10);
+      if (raw >= 500 && raw <= 10000) return raw;
+    } catch (e) {}
+    return 1200;
+  }
+
+  function isStartMuted() {
+    try {
+      return Lampa.Storage.field('cardify_trailer_muted') !== false;
+    } catch (e) {
+      return true;
     }
   }
 
@@ -79,9 +155,19 @@
     this.html.find('.cardify-trailer__title').text(video && video.title ? video.title : '');
     this.html.find('.cardify-trailer__remote-text').text(Lampa.Lang.translate('cardify_enable_sound'));
 
-    if (typeof YT !== 'undefined' && YT.Player) {
+    var mountYouTube = function () {
+      if (_this.destroyed) return;
+      var targetEl = _this.html && _this.html.find('.cardify-trailer__youtube-iframe')[0];
+      if (!targetEl || typeof YT === 'undefined' || !YT || !YT.Player) {
+        _this.listener.send('error');
+        return;
+      }
+
+      var muted = isStartMuted() && !window.cardify_first_unmute;
+      if (!muted) _this.html.find('.cardify-trailer__remote').remove();
+
       try {
-        this.youtube = new YT.Player(this.html.find('.cardify-trailer__youtube-iframe')[0], {
+        _this.youtube = new YT.Player(targetEl, {
           height: window.innerHeight * 2,
           width: window.innerWidth,
           playerVars: {
@@ -97,7 +183,7 @@
             rel: 0,
             suggestedQuality: 'hd1080',
             setPlaybackQuality: 'hd1080',
-            mute: 1
+            mute: muted ? 1 : 0
           },
           videoId: video.id,
           events: {
@@ -115,6 +201,10 @@
                 _this.timer = setInterval(function () {
                   if (_this.destroyed || !_this.youtube) {
                     clearInterval(_this.timer);
+                    return;
+                  }
+                  if (document.hidden || isMainPlayerOpen()) {
+                    _this.pause();
                     return;
                   }
                   try {
@@ -142,7 +232,7 @@
                 }, 150);
 
                 _this.listener.send('play');
-                if (window.cardify_first_unmute) _this.unmute();
+                if (window.cardify_first_unmute || !isStartMuted()) _this.unmute();
               } else if (state.data == YT.PlayerState.PAUSED) {
                 _this.paused = true;
                 clearInterval(_this.timer);
@@ -172,15 +262,17 @@
           if (!_this.destroyed) _this.listener.send('error');
         }, 0);
       }
-    } else {
-      setTimeout(function () {
-        if (!_this.destroyed) _this.listener.send('error');
-      }, 0);
-    }
+    };
+
+    ensureYouTubeApi(function (ok) {
+      if (_this.destroyed) return;
+      if (ok) mountYouTube();
+      else _this.listener.send('error');
+    });
   }
 
   Player.prototype.play = function () {
-    if (this.destroyed || !this.youtube) return;
+    if (this.destroyed || !this.youtube || document.hidden || isMainPlayerOpen()) return;
     try {
       this.youtube.playVideo();
     } catch (e) {}
@@ -190,6 +282,13 @@
     if (this.destroyed || !this.youtube) return;
     try {
       this.youtube.pauseVideo();
+    } catch (e) {}
+  };
+
+  Player.prototype.resize = function () {
+    if (this.destroyed || !this.youtube || typeof this.youtube.setSize !== 'function') return;
+    try {
+      this.youtube.setSize(window.innerWidth, window.innerHeight * 2);
     } catch (e) {}
   };
 
@@ -250,10 +349,12 @@
     this.timer_show = null;
     this.timer_anim = null;
     this.timer_remove = null;
+    this._onVisibility = null;
+    this._onResize = null;
     this.background = this.object.activity.render().find('.full-start__background');
     this.startblock = this.object.activity.render().find('.cardify');
     this.head = $('.head');
-    this.timelauch = 1200;
+    this.timelauch = getTrailerDelay();
     this.firstlauch = false;
 
     this.state = new State({
@@ -261,7 +362,7 @@
       transitions: {
         start: function (state) {
           clearTimeout(_this.timer_load);
-          if (_this.destroyed || !_this.player) return;
+          if (_this.destroyed || !_this.player || document.hidden || isMainPlayerOpen()) return;
           if (_this.player.display) {
             state.dispatch('play');
           } else if (_this.player.loaded) {
@@ -272,7 +373,7 @@
           }
         },
         load: function (state) {
-          if (!_this.destroyed && _this.player && _this.player.loaded && controllerName() === 'full_start' && _this.same()) {
+          if (!_this.destroyed && _this.player && _this.player.loaded && !document.hidden && !isMainPlayerOpen() && controllerName() === 'full_start' && _this.same()) {
             state.dispatch('play');
           }
         },
@@ -286,7 +387,7 @@
           var ctrl = controllerName();
           if (ctrl === 'cardify_trailer') return;
 
-          if (ctrl === 'full_start' && _this.same()) {
+          if (ctrl === 'full_start' && _this.same() && !document.hidden && !isMainPlayerOpen()) {
             state.start();
           } else if (_this.player.display || _this.timer_show || _this.timer_anim) {
             state.dispatch('hide');
@@ -408,15 +509,40 @@
       }
     };
 
+    this._onVisibility = function () {
+      if (_this.destroyed) return;
+      if (document.hidden) {
+        _this.state.dispatch('hide');
+        if (_this.same() && controllerName() === 'cardify_trailer') {
+          Lampa.Controller.toggle('full_start');
+        }
+      }
+    };
+
+    this._onResize = function () {
+      if (_this.destroyed || !_this.player) return;
+      _this.player.resize();
+    };
+
     var remove = function () {
       if (_this.destroyed) return;
       Lampa.Listener.remove('activity', destroy);
       Lampa.Controller.listener.remove('toggle', toggle);
+      try {
+        if (_this._onVisibility) document.removeEventListener('visibilitychange', _this._onVisibility);
+        if (_this._onResize) window.removeEventListener('resize', _this._onResize);
+      } catch (e) {}
+      _this._onVisibility = null;
+      _this._onResize = null;
       _this.destroy();
     };
 
     Lampa.Listener.follow('activity', destroy);
     Lampa.Controller.listener.follow('toggle', toggle);
+    try {
+      document.addEventListener('visibilitychange', this._onVisibility, false);
+      window.addEventListener('resize', this._onResize, false);
+    } catch (e) {}
 
     this.player = new Player(this.object, this.video);
 
@@ -432,12 +558,12 @@
 
       if (!_this.firstlauch) {
         _this.firstlauch = true;
-        _this.timelauch = 5000;
+        _this.timelauch = Math.max(5000, getTrailerDelay());
       }
 
       _this.timer_show = setTimeout(function () {
         _this.timer_show = null;
-        if (_this.destroyed || !_this.same() || controllerName() !== 'full_start') return;
+        if (_this.destroyed || document.hidden || isMainPlayerOpen() || !_this.same() || controllerName() !== 'full_start') return;
 
         _this.player.show();
         _this.background.addClass('nodisplay');
@@ -557,6 +683,24 @@
         zh: '显示预告片',
         pt: 'Mostrar trailer',
         bg: 'Показване на трейлър'
+      },
+      cardify_trailer_delay: {
+        ru: 'Задержка запуска трейлера',
+        en: 'Trailer start delay',
+        uk: 'Затримка запуску трейлера',
+        be: 'Затрымка запуску трэйлера',
+        zh: '预告片启动延迟',
+        pt: 'Atraso do trailer',
+        bg: 'Забавяне на трейлъра'
+      },
+      cardify_trailer_muted: {
+        ru: 'Запускать трейлер без звука',
+        en: 'Start trailer muted',
+        uk: 'Запускати трейлер без звуку',
+        be: 'Запускаць трэйлер без гуку',
+        zh: '静音启动预告片',
+        pt: 'Iniciar trailer sem som',
+        bg: 'Стартирай трейлъра без звук'
       }
     });
 
@@ -721,6 +865,35 @@
       },
       field: {
         name: Lampa.Lang.translate('cardify_enable_trailer')
+      }
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: 'cardify',
+      param: {
+        name: 'cardify_trailer_delay',
+        type: 'select',
+        values: {
+          '1200': '1.2s',
+          '3000': '3s',
+          '5000': '5s'
+        },
+        'default': '1200'
+      },
+      field: {
+        name: Lampa.Lang.translate('cardify_trailer_delay')
+      }
+    });
+
+    Lampa.SettingsApi.addParam({
+      component: 'cardify',
+      param: {
+        name: 'cardify_trailer_muted',
+        type: 'trigger',
+        'default': true
+      },
+      field: {
+        name: Lampa.Lang.translate('cardify_trailer_muted')
       }
     });
 

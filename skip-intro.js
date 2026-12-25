@@ -5,7 +5,7 @@
   window.__skipIntroV4Loaded = true;
   window.__skipIntroV3Loaded = true;
   window.__skipIntroLoaded = true;
-  window.__skipIntroVersion = '5.3';
+  window.__skipIntroVersion = '5.4';
 
   try {
 
@@ -1668,6 +1668,8 @@
         }).catch(function () { return { segments: [], signal: 0, name: 'iQIYI' }; });
       },
 
+      _inflight: {},
+
       fetchAll: function (meta, dur, onPartial) {
         var self = this;
         var durRound = dur > 0 ? Math.round(dur / 5) * 5 : -1;
@@ -1680,6 +1682,13 @@
           log('базы: из кэша, сегментов:', cached.length);
           return Promise.resolve(cached);
         }
+
+        if (self._inflight[cacheKey]) {
+          if (typeof onPartial === 'function') self._inflight[cacheKey].partials.push(onPartial);
+          return self._inflight[cacheKey].promise;
+        }
+
+        var inflightRec = { partials: typeof onPartial === 'function' ? [onPartial] : [], promise: null };
 
         var pMeta = Promise.resolve(meta);
         if ((!meta.imdbId || meta.tvdbId == null) && meta.tmdbId != null) {
@@ -1710,7 +1719,7 @@
           });
         }
 
-        return pMeta.then(function (m) {
+        inflightRec.promise = pMeta.then(function (m) {
           var canSeries = m.season != null && m.episode != null;
           if (!(m.isMovie || canSeries)) return [];
 
@@ -1763,9 +1772,13 @@
 
             function emitPartial() {
               partialTimer = null;
-              if (settled || typeof onPartial !== 'function') return;
+              if (settled || !inflightRec.partials.length) return;
               var partial = Consensus.pick(results);
-              if (partial.length) onPartial(partial);
+              if (partial.length) {
+                for (var pi = 0; pi < inflightRec.partials.length; pi++) {
+                  try { inflightRec.partials[pi](partial); } catch (e) {}
+                }
+              }
             }
 
             var cutoff = setTimeout(finish, 6000);
@@ -1777,7 +1790,7 @@
                   var hasSegs = !!(res && res.segments && res.segments.length);
                   if (hasSegs) log('база ' + res.name + ':', res.segments.length, 'сегм.');
                   finished++;
-                  if (!settled && finished < tasks.length && hasSegs && typeof onPartial === 'function' && !partialTimer) {
+                  if (!settled && finished < tasks.length && hasSegs && inflightRec.partials.length && !partialTimer) {
                     partialTimer = setTimeout(emitPartial, 750);
                   }
                   if (finished >= tasks.length) finish();
@@ -1788,7 +1801,16 @@
               })(i);
             }
           });
+        }).then(function (res) {
+          delete self._inflight[cacheKey];
+          return res;
+        }, function (err) {
+          delete self._inflight[cacheKey];
+          return [];
         });
+
+        self._inflight[cacheKey] = inflightRec;
+        return inflightRec.promise;
       }
     };
 
@@ -2199,7 +2221,7 @@
 
       parse: function (txt) {
         try {
-          var blocks = String(txt).replace(/\r\n/g, '\n').replace(/\r/g, '\n').split(/\n\n+/);
+          var blocks = String(txt).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split(/\n\n+/);
           var cues = [];
           var re = /(?:\d{1,2}:)?\d{1,2}:\d{2}[.,]\d{1,3}\s*-->\s*(?:\d{1,2}:)?\d{1,2}:\d{2}[.,]\d{1,3}/;
           for (var i = 0; i < blocks.length; i++) {
@@ -3143,6 +3165,7 @@
       dismissed: {}, briefShown: {}, activeKey: null, lastUndo: null,
       onTime: null, onDur: null, activeMode: null, playerActive: false,
       subsTried: false, fetchedDur: 0, _fetchGen: 0, _fetchTimer: null, _durTimer: null,
+      _startTimer: null, _switchTimer: null,
       _tickIv: null,
 
       metaSig: function (m) {
@@ -3223,7 +3246,11 @@
               }
               UI.bindPanelEvents();
               self.startWatchdog();
-              setTimeout(function () { self.tick(); }, 150);
+              if (self._startTimer) clearTimeout(self._startTimer);
+              self._startTimer = setTimeout(function () {
+                self._startTimer = null;
+                if (self.playerActive) self.tick();
+              }, 150);
               log('Player.start');
             });
             Lampa.Player.listener.follow('destroy', function () {
@@ -3254,7 +3281,9 @@
         try {
           if (Lampa.PlayerPanel && Lampa.PlayerPanel.listener) {
             var onStreamSwitch = function () {
-              setTimeout(function () {
+              if (self._switchTimer) clearTimeout(self._switchTimer);
+              self._switchTimer = setTimeout(function () {
+                self._switchTimer = null;
                 if (!self.playerActive || !self.video) return;
                 var pv = self.findVideo();
                 if (pv && pv !== self.video) self.rebindVideo(pv);
@@ -3262,6 +3291,22 @@
             };
             Lampa.PlayerPanel.listener.follow('quality', onStreamSwitch);
             Lampa.PlayerPanel.listener.follow('flow', onStreamSwitch);
+          }
+        } catch (e) {}
+        try {
+          if (Lampa.Storage && Lampa.Storage.listener && typeof Lampa.Storage.listener.follow === 'function') {
+            Lampa.Storage.listener.follow('change', function (e) {
+              if (!e || !e.name || e.name.indexOf('skip_intro_') !== 0) return;
+              if (!S.enabled()) {
+                if (self.video) self.reset();
+                return;
+              }
+              if (self.video) {
+                var d = self.validDur(self.video);
+                UI.renderTimeline(self.segs, d);
+                self.check();
+              }
+            });
           }
         } catch (e) {}
         if (!hasPlayerEv) {
@@ -3291,6 +3336,8 @@
       clearTimers: function () {
         if (this._fetchTimer) { clearTimeout(this._fetchTimer); this._fetchTimer = null; }
         if (this._durTimer) { clearTimeout(this._durTimer); this._durTimer = null; }
+        if (this._startTimer) { clearTimeout(this._startTimer); this._startTimer = null; }
+        if (this._switchTimer) { clearTimeout(this._switchTimer); this._switchTimer = null; }
       },
 
       reset: function () {

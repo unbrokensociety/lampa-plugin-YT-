@@ -3,7 +3,7 @@
 
     if (typeof module === 'undefined' && window.plugin_trailers_free_ready) return;
 
-    var PLUGIN_VERSION = '6.1.0';
+    var PLUGIN_VERSION = '6.2.0';
     var KINOCHECK_BASE = 'https://api.kinocheck.com';
     var KINOCHECK_API = KINOCHECK_BASE + '/trailers';
     var VIDEO_CACHE_LIMIT = 120;
@@ -22,6 +22,7 @@
     var reaction_cache = {};
     var reaction_cache_keys = [];
     var inflight_videos = {};
+    var inflight_reactions = {};
     var shelf_cache = {};
     var watched_cache_list = null;
     var watched_cache_map = null;
@@ -493,18 +494,32 @@
         var mediaType = isCardTv(card) ? 'tv' : 'movie';
         var key = mediaType + '_' + cardId;
         if (Object.prototype.hasOwnProperty.call(reaction_cache, key)) {
+            lruTouch(reaction_cache_keys, key);
             cb(reaction_cache[key]);
             return;
         }
+        if (inflight_reactions[key]) {
+            inflight_reactions[key].push(cb);
+            return;
+        }
+        inflight_reactions[key] = [cb];
+
+        var finish = function (parsed) {
+            lruSet(reaction_cache, reaction_cache_keys, REACTION_CACHE_LIMIT, key, parsed);
+            var waiters = inflight_reactions[key] || [];
+            delete inflight_reactions[key];
+            for (var w = 0; w < waiters.length; w++) {
+                try { waiters[w](parsed); } catch (e) {}
+            }
+        };
+
         var req = net || new Lampa.Reguest();
         var url = getCubBaseUrl() + '/api/reactions/get/' + key;
         req.silent(url, function (json) {
             var parsed = json && json.result ? formatCubReactions(json.result) : [];
-            lruSet(reaction_cache, reaction_cache_keys, REACTION_CACHE_LIMIT, key, parsed);
-            cb(parsed);
+            finish(parsed);
         }, function () {
-            lruSet(reaction_cache, reaction_cache_keys, REACTION_CACHE_LIMIT, key, []);
-            cb([]);
+            finish([]);
         }, false, {
             timeout: 5000
         });
@@ -570,6 +585,16 @@
                             try { entry.waiters[w].err(); } catch (e) {}
                         }
                     }
+                }
+            }
+        }
+        var pendingReact = inflight_reactions;
+        inflight_reactions = {};
+        for (var rk in pendingReact) {
+            if (Object.prototype.hasOwnProperty.call(pendingReact, rk)) {
+                var rWaiters = pendingReact[rk] || [];
+                for (var rw = 0; rw < rWaiters.length; rw++) {
+                    try { rWaiters[rw]([]); } catch (e) {}
                 }
             }
         }
@@ -1157,12 +1182,30 @@
         }
     }
 
+    function getCachedLocalizedTitle(card) {
+        if (!isLocalizeKcEnabled() || !card || !card.tmdb_id) return '';
+        var lang = getContentLang();
+        if (lang === 'en' || lang === 'de') return '';
+        var tmdbType = card.media_type === 'tv' ? 'tv' : 'movie';
+        var tKey = tmdbType + ':' + card.tmdb_id + ':' + lang;
+        if (Object.prototype.hasOwnProperty.call(title_cache, tKey)) {
+            lruTouch(title_cache_keys, tKey);
+            return title_cache[tKey] || '';
+        }
+        return '';
+    }
+
     function schedulePrefetch(card, onResult, onLocalizedTitle) {
         cancelPrefetch();
         if (!isPrefetchEnabled() || !card || !card.id) return;
 
         if (card.is_kinocheck) {
             if (!card.tmdb_id || !onLocalizedTitle) return;
+            var cachedTitle = getCachedLocalizedTitle(card);
+            if (cachedTitle) {
+                onLocalizedTitle(cachedTitle);
+                return;
+            }
             prefetch_timer = setTimeout(function () {
                 prefetch_timer = null;
                 prefetch_net = new Lampa.Reguest();
@@ -1205,15 +1248,34 @@
         var loopDone = false;
         var finished = false;
         var resultsByIdx = {};
+        var guardTimer = null;
 
-        function tryFinish() {
-            if (aborted || finished || !loopDone || pending > 0) return;
+        function finalize() {
+            if (aborted || finished) return;
             finished = true;
+            if (guardTimer) {
+                clearTimeout(guardTimer);
+                guardTimer = null;
+            }
             for (var i = 0; i < slice.length; i++) {
                 if (resultsByIdx[i]) playlist.push(resultsByIdx[i]);
             }
             onDone(playlist);
         }
+
+        function tryFinish() {
+            if (aborted || finished || !loopDone || pending > 0) return;
+            finalize();
+        }
+
+        guardTimer = setTimeout(function () {
+            guardTimer = null;
+            for (var r = 0; r < activeReqs.length; r++) {
+                abortVideoRequest(activeReqs[r]);
+            }
+            activeReqs = [];
+            finalize();
+        }, 16000);
 
         for (var i = 0; i < slice.length; i++) {
             (function (idx, item) {
@@ -1243,6 +1305,10 @@
 
         return function cancelMarathon() {
             aborted = true;
+            if (guardTimer) {
+                clearTimeout(guardTimer);
+                guardTimer = null;
+            }
             for (var r = 0; r < activeReqs.length; r++) {
                 abortVideoRequest(activeReqs[r]);
             }
@@ -1746,7 +1812,8 @@
                 var kcDetail = pubYear && viewsStr ? (pubYear + ' • ' + viewsStr) : (pubYear || viewsStr || 'KinoCheck');
                 var kcLang = normalizeLangCode(data.lang_code || 'en');
                 var kcExact = kcLang === getContentLang();
-                this.card.find('.card__title').text(data.title || data.name || '');
+                var kcTitle = getCachedLocalizedTitle(data) || data.title || data.name || '';
+                this.card.find('.card__title').text(kcTitle);
                 this.card.find('.card__details').text(kcDetail);
                 typeBadge.text('KC');
                 rateBadge.remove();
@@ -1819,7 +1886,7 @@
         this.image = function () {
             this.img.onload = function () {
                 if (destroyed || !self.img) return;
-                if (self.is_kinocheck && self.img.naturalWidth === 120 && self.img.naturalHeight === 90 && self.fallback_step < 2) {
+                if (self.is_kinocheck && self.img.naturalWidth === 120 && self.img.naturalHeight === 90 && self.fallback_step <= 2) {
                     self.triggerImgFallback();
                     return;
                 }
@@ -3163,7 +3230,12 @@
             }
             if (e.name === 'language' || e.name === 'tmdb_lang' || e.name.indexOf('ft_') === 0) {
                 clearAllCaches(false);
-                if (e.name === 'ft_hide_cub_menu') {
+                if (e.name === 'language') {
+                    try {
+                        $('.menu .menu__item--free-trailers .menu__text').text(getMenuTitle());
+                    } catch (err) {}
+                    syncDuplicateMenuVisibility();
+                } else if (e.name === 'ft_hide_cub_menu') {
                     syncDuplicateMenuVisibility();
                 }
             }
